@@ -299,6 +299,15 @@ test('the day detail shows usage by hour and the five-hour windows that touched 
   const many = Array.from({ length: 5 }, (_, index) => ({ startAt: start + index * 4 * HOUR, endAt: start + (index * 4 + 5) * HOUR, peak: index === 1 ? 60 : 10 }));
   assert.match(CARDS.hoursHtml(item, { lang: 'ja-JP', windows: many }), />5時間枠 5 件 · 最大 60%（04:00–09:00）</);
 
+  // Antigravity 两组额度各有 5 小时窗口（2.2.0）：文字里写明是哪一组，另一组的色块换颜色
+  const grouped = CARDS.hoursHtml(item, { lang: 'zh-CN', windows: [
+    { startAt: start + 10 * HOUR, endAt: start + 15 * HOUR, peak: 30, group: 'Antigravity' },
+    { startAt: start + 11 * HOUR, endAt: start + 16 * HOUR, peak: 64, group: 'GPT/Claude', alt: true }
+  ] });
+  assert.match(grouped, />5 小时窗口 2 个 · 最高 GPT\/Claude 64%（11:00–16:00）</);
+  assert.match(grouped, /title="10:00–15:00 用到 Antigravity 30% · 11:00–16:00 用到 GPT\/Claude 64%"/);
+  assert.equal((grouped.match(/class="hours-window is-alt"/g) || []).length, 1);
+
   const quiet = CARDS.hoursHtml({ day: '2026-11-21', hours: Array(24).fill(0) }, { lang: 'zh-CN' });
   assert.match(quiet, /按小时<\/span><b>这天没有用量/);
   assert.match(quiet, /这天没有 5 小时窗口的记录/);

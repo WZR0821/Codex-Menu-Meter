@@ -1047,9 +1047,32 @@ footer span + span::before { margin-right: 6px; content: "·"; }
   --status-serious: #e8590c;
   --series-scoped: #c13f8f;
   --series-scoped-text: #a52f74;
+  --series-scoped-five: #d97706;
 }
 /* 专项周限额（Fable 等）和曲线、桌面面板同色：同一个限额在各处是同一种颜色 */
 .quota-slim-row { --quota-accent: var(--series-scoped); --quota-ink: var(--series-scoped-text); }
+.quota-card.quota-tone-scoped { --quota-accent: var(--series-scoped); --quota-ink: var(--series-scoped-text); }
+.quota-card.quota-tone-scoped-five { --quota-accent: var(--series-scoped-five); --quota-ink: var(--series-scoped-five); }
+.quota-group-toggle {
+  appearance: none;
+  border: 0;
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-family: inherit;
+  cursor: pointer;
+}
+.quota-group-toggle .quota-toggle-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quota-group-toggle .quota-toggle-icon { flex: none; opacity: 0.72; }
+.quota-group-toggle:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+.quota-group-toggle .quota-toggle-alert {
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--red);
+}
 /* 1.1.0：只有一项时并进「一周」卡，和桌面同样子——大数字右侧上面名称、下面剩余；
    进度条分上下两道（一周 / 专项），共用一个圆角外框，中间 1px 缝露出卡片底色。
    两道加外边距的总高和普通卡一样，卡片高度不变，两张卡仍然对齐。 */
@@ -1222,6 +1245,7 @@ body[data-provider="antigravity"] .pace-card { --series-five: #24a948; }
 :is(.mini-series, .mini-guide).series-five { stroke: var(--series-five); }
 :is(.mini-series, .mini-guide).series-week { stroke: var(--blue); }
 :is(.mini-series, .mini-guide).series-scoped { stroke: var(--series-scoped); }
+:is(.mini-series, .mini-guide).series-scoped-five { stroke: var(--series-scoped-five); }
 .mini-dot {
   position: absolute;
   width: 8px;
@@ -1234,6 +1258,7 @@ body[data-provider="antigravity"] .pace-card { --series-five: #24a948; }
 .mini-dot.series-five { background: var(--series-five); }
 .mini-dot.series-week { background: var(--blue); }
 .mini-dot.series-scoped { background: var(--series-scoped); }
+.mini-dot.series-scoped-five { background: var(--series-scoped-five); }
 .mini-cursor { position: absolute; top: 0; bottom: 0; width: 1px; margin-left: -0.5px; background: var(--label-3); pointer-events: none; }
 .mini-trend-foot {
   padding-right: 32px;
@@ -1252,6 +1277,7 @@ body[data-provider="antigravity"] .pace-card { --series-five: #24a948; }
 .mini-key.series-five i { background: var(--series-five); }
 .mini-key.series-week i { background: var(--blue); }
 .mini-key.series-scoped i { background: var(--series-scoped); }
+.mini-key.series-scoped-five i { background: var(--series-scoped-five); }
 .mini-key-guide i { height: 0; background: none; border-top: 1.5px dashed var(--label-2); }
 
 @media (max-width: 350px) {
@@ -1269,6 +1295,7 @@ body.service-alert[data-view="usage"] footer { display: none; }
     --status-serious: #ff7a2e;
     --series-scoped: #c84bd0;
     --series-scoped-text: #e07ae6;
+    --series-scoped-five: #f59e0b;
   }
 }
 
@@ -1589,6 +1616,7 @@ body.service-alert[data-view="usage"] footer { display: none; }
 .hours-bar.is-peak { background: var(--accent); }
 .hours-windows-track { position: relative; height: 4px; margin-top: 4px; border-radius: 2px; background: var(--fill); }
 .hours-window { position: absolute; top: 0; bottom: 0; border-radius: 2px; background: var(--label-3); box-shadow: 0 0 0 1px var(--card); }
+.hours-window.is-alt { background: var(--series-scoped-five); }
 .hours-axis { position: relative; height: 12px; margin-top: 2px; color: var(--label-3); font-size: 10px; line-height: 12px; font-variant-numeric: tabular-nums; }
 .hours-axis > span { position: absolute; top: 0; transform: translateX(-50%); }
 .hours-axis > span:nth-child(1) { left: 0; transform: none; }

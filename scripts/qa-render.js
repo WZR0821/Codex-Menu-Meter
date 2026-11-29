@@ -1,6 +1,14 @@
 const { app, BrowserWindow, ipcMain, nativeTheme } = require('electron');
 const fs = require('fs/promises');
+const os = require('os');
 const path = require('path');
+
+// 每次截图用一个全新的临时数据目录：卡片切换状态等存在 localStorage 里，不能带到下一次截图。
+const qaUserData = require('fs').mkdtempSync(path.join(os.tmpdir(), 'cmm-qa-render-'));
+app.setPath('userData', qaUserData);
+app.on('quit', () => {
+  require('fs').rmSync(qaUserData, { recursive: true, force: true });
+});
 
 const [
   statePath,
@@ -58,6 +66,13 @@ app.whenReady().then(async () => {
     }
   });
 
+  // 页面里的报错（比如点切换按钮时引用了不存在的变量）一律打印出来，截完图按失败退出。
+  const pageErrors = [];
+  window.webContents.on('console-message', (event, level, message) => {
+    const text = typeof event?.message === 'string' ? event.message : message;
+    const severity = typeof event?.level === 'string' ? event.level : level;
+    if (severity === 'error' || severity === 3) pageErrors.push(String(text));
+  });
   await window.loadFile(path.join(__dirname, '..', 'src', 'index.html'));
   // 截图默认关掉所有动画，结果才稳定；CMM_QA_MOTION=1 保留动画，配合 CMM_QA_TOKEN_WAIT_MS 截动效中途的画面。
   const keepMotion = process.env.CMM_QA_MOTION === '1';
@@ -120,6 +135,20 @@ app.whenReady().then(async () => {
       document.querySelector('[data-trend-range="${trendRange}"]')?.click();
     })()`);
     await new Promise((resolve) => setTimeout(resolve, 360));
+  }
+  // CMM_QA_TOGGLE_QUOTA=N：截图前点 N 次卡片右上角的分组切换按钮（1 等于点一次），验证切换后的展示态。
+  const toggleClicks = Number(process.env.CMM_QA_TOGGLE_QUOTA) || 0;
+  if (toggleClicks > 0 && tab !== 'radar') {
+    for (let click = 0; click < toggleClicks; click += 1) {
+      const clicked = await window.webContents.executeJavaScript(`(() => {
+        const button = document.querySelector('[data-quota-toggle]');
+        if (!button) return false;
+        button.click();
+        return true;
+      })()`);
+      if (!clicked) throw new Error('quota toggle button not found');
+      await new Promise((resolve) => setTimeout(resolve, 260));
+    }
   }
   if (reportedHeight) window.setSize(406, reportedHeight);
   await new Promise((resolve) => setTimeout(resolve, 120));
@@ -258,6 +287,7 @@ app.whenReady().then(async () => {
   }
   const image = await window.webContents.capturePage();
   await fs.writeFile(path.resolve(outputPath), image.toPNG());
+  if (pageErrors.length) throw new Error(`page errors: ${pageErrors.join(' | ')}`);
   if (motion) {
     await new Promise((resolve) => setTimeout(resolve, 1900));
     const leftovers = await window.webContents.executeJavaScript(`({

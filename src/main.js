@@ -1875,11 +1875,36 @@ async function readCodexLocalActivity() {
 // fiveHourUnlimited 让单日明细在 GPT 不限 5 小时额度时写「不限」，和 Claude 那一行同样高。
 function attachRecap(provider, activity, entries, usage) {
   const samples = usageHistory[provider] || [];
+  const since = activityWindowStartTs();
+  const durationMs = pace.windowDurationMs('five', provider) || undefined;
   activity.weeklyReport = buildWeeklyReport(entries, { now: Date.now(), costOf: entryCostUsd, createProjectResolver, samples });
-  activity.fiveHourWindows = fiveHourWindows(samples, {
-    since: activityWindowStartTs(),
-    durationMs: pace.windowDurationMs('five', provider) || undefined
-  });
+  let windows = fiveHourWindows(samples, { since, durationMs });
+  // Antigravity 付费档的 Claude/GPT 5 小时窗口存在 sample.ex['... · 5h'] 里：
+  // 一并还原出来，单日按小时直方图下方也能看到 Claude/GPT 的 5 小时额度峰值。
+  if (provider === 'antigravity') {
+    const extraKeys = new Set();
+    for (const sample of samples) {
+      for (const key of Object.keys(sample?.ex || {})) {
+        if (/·\s*5h$/.test(key)) extraKeys.add(key);
+      }
+    }
+    // 两组的窗口会同时出现：每个窗口标上分组名（另组的另标 alt，界面换一种颜色），文字里写清是哪一组。
+    if (extraKeys.size) {
+      const mainGroup = antigravityGroupLabel(usage?.primaryWindow?.group);
+      windows = windows.map((item) => (mainGroup ? { ...item, group: mainGroup } : item));
+    }
+    for (const key of extraKeys) {
+      const projected = samples
+        .filter((sample) => Number.isFinite(Number(sample?.ex?.[key])) && Number(sample?.exr?.[key]) > 0)
+        .map((sample) => ({ t: sample.t, five: sample.ex[key], fiveReset: sample.exr[key] }));
+      if (projected.length) {
+        const group = antigravityGroupLabel(key.replace(/\s*·\s*5h$/, ''));
+        windows = windows.concat(fiveHourWindows(projected, { since, durationMs }).map((item) => ({ ...item, group, alt: true })));
+      }
+    }
+    windows.sort((a, b) => a.startAt - b.startAt || b.peak - a.peak);
+  }
+  activity.fiveHourWindows = windows;
   activity.fiveHourUnlimited = Boolean(usage?.fiveHourUnlimited);
   return activity;
 }
@@ -2623,8 +2648,28 @@ async function readAntigravityActivity() {
 // 卡片明细里的「本窗口本机用量」和额度去向只算这一组模型的记录。
 function antigravityEntriesForGroup(entries, group) {
   if (!group) return entries;
-  const gemini = /^gemini$/i.test(String(group));
-  return (entries || []).filter((entry) => /gemini/i.test(String(entry.model || '')) === gemini);
+  const text = String(group);
+  if (/^gemini$/i.test(text)) return (entries || []).filter((entry) => /gemini/i.test(String(entry.model || '')));
+  // 分组名只有一家（单独的 Claude 组或 GPT 组）时只算这一家，Claude/GPT 合组算全部非 Gemini 型号。
+  const claude = /claude/i.test(text);
+  const gpt = /gpt/i.test(text);
+  return (entries || []).filter((entry) => {
+    const model = String(entry.model || '');
+    if (/gemini/i.test(model)) return false;
+    if (claude && !gpt) return /claude/i.test(model);
+    if (gpt && !claude) return /gpt/i.test(model);
+    return true;
+  });
+}
+
+// Claude 的专项周限额（Fable、Opus 等按型号划分的）：只算名字对得上的型号。按入口划分的（如 OAuth 应用）
+// 本机日志分不出来，返回 null，卡片切过去时就不显示本机明细和额度去向，免得把全部型号的用量算到它头上。
+function claudeEntriesForScope(entries, name) {
+  const word = String(name || '').trim().toLowerCase().split(/[\s/·-]+/)[0];
+  if (!word || word.length < 3) return null;
+  const matched = (entries || []).filter((entry) => String(entry.model || '').toLowerCase().includes(word));
+  if (matched.length) return matched;
+  return /^(fable|opus|sonnet|haiku|mythos)/.test(word) ? matched : null;
 }
 
 function buildLocalActivity(entries, source, usage) {
@@ -2723,7 +2768,7 @@ function buildLocalActivity(entries, source, usage) {
     windowDays: ACTIVITY_WINDOW_DAYS,
     pricingAsOf: pricing.asOf,
     pricingSource: pricing.source,
-    windows: buildWindowsWithAttribution(entries, usage, source === 'antigravity_local' ? 'antigravity' : null),
+    windows: buildWindowsWithAttribution(entries, usage, source === 'antigravity_local' ? 'antigravity' : source === 'claude_local' ? 'claude' : null),
     days
   };
 }
@@ -2743,11 +2788,42 @@ function buildWindowsWithAttribution(entries, usage, provider = null) {
     const weekEntries = antigravityEntriesForGroup(entries, usage?.secondaryWindow?.group);
     const week = buildActivityWindows(weekEntries, usage).week;
     week.attribution = attributeWindow(weekEntries, week);
-    return { fiveHour, week };
+    const result = { fiveHour, week };
+    // 卡片切换到另一组（GPT/Claude）时，使用明细和额度去向也跟过去看该组的数据。按窗口名（唯一键）各算一份，
+    // 不止一个另组时（例如 Claude 组和 GPT 组分开）也各是各的。
+    const extras = {};
+    for (const extra of usage?.extraWindows || []) {
+      const name = String(extra?.name || '').trim();
+      if (!name || extras[name]) continue;
+      const extraEntries = antigravityEntriesForGroup(entries, extra.group || extra.label || name);
+      extras[name] = extraActivityWindow(extraEntries, extra);
+    }
+    if (Object.keys(extras).length) result.extras = extras;
+    return result;
   }
   const windows = buildActivityWindows(entries, usage);
   if (windows.week) windows.week.attribution = attributeWindow(entries, windows.week);
+  if (provider === 'claude') {
+    const extras = {};
+    for (const extra of usage?.extraWindows || []) {
+      const name = String(extra?.name || '').trim();
+      if (!name || extras[name]) continue;
+      const scoped = claudeEntriesForScope(entries, name);
+      if (scoped) extras[name] = extraActivityWindow(scoped, extra);
+    }
+    if (Object.keys(extras).length) windows.extras = extras;
+  }
   return windows;
+}
+
+// 专项窗口的本机用量：5 小时的按 5 小时窗口算，其余按一周算；一周的带额度去向。
+function extraActivityWindow(entries, windowValue) {
+  if (windowValue?.fold === 'five') {
+    return buildActivityWindows(entries, { primaryWindow: windowValue }).fiveHour;
+  }
+  const week = buildActivityWindows(entries, { secondaryWindow: windowValue }).week;
+  week.attribution = attributeWindow(entries, week);
+  return week;
 }
 
 function attributeWindow(entries, windowSummary) {
@@ -2846,15 +2922,64 @@ function flushDailyStoreSync() {
   }
 }
 
+// Antigravity 删除会话后，近 30 天里该模型仍留在 token-daily.json 中：
+// 把已存档但现扫日志里少了的用量补回近 30 天，7 日 / 30 日图就不会丢掉删掉会话的 Opus / GPT 模型。
+function mergeArchivedDaysIntoActivity(activity, providerStore, cutoffDay) {
+  if (!Array.isArray(activity?.days) || !providerStore?.days) return;
+  const byDay = new Map(activity.days.map((day) => [day.day, day]));
+  for (const [dayKey, record] of Object.entries(providerStore.days)) {
+    if (dayKey < cutoffDay || !record || !(Number(record.t) > 0)) continue;
+    const archived = summarizeDayRecord(dayKey, record);
+    const live = byDay.get(dayKey);
+    if (!live) {
+      byDay.set(dayKey, {
+        ...archived,
+        projects: [],
+        hours: new Array(24).fill(0)
+      });
+      continue;
+    }
+    const liveModelMap = new Map((live.models || []).map((item) => [item.model, item]));
+    const hasMissingOrLargerModel = (archived.models || []).some((item) => {
+      const current = liveModelMap.get(item.model);
+      return !current || Number(item.value || 0) > Number(current.value || 0);
+    });
+    if (!hasMissingOrLargerModel && Number(archived.tokens || 0) <= Number(live.tokens || 0)) continue;
+
+    // 保留现算出的项目拆分与按小时分布，同时用完整合并后的模型和汇总数值补齐。
+    const mergedModels = new Map(liveModelMap);
+    for (const item of archived.models || []) {
+      const current = mergedModels.get(item.model);
+      if (!current || Number(item.value || 0) > Number(current.value || 0)) {
+        mergedModels.set(item.model, item);
+      }
+    }
+    live.tokens = Math.max(Number(live.tokens || 0), Number(archived.tokens || 0));
+    live.value = Math.max(Number(live.value || 0), Number(archived.value || 0));
+    live.ioTokens = Math.max(Number(live.ioTokens || 0), Number(archived.ioTokens || 0));
+    live.inputTokens = Math.max(Number(live.inputTokens || 0), Number(archived.inputTokens || 0));
+    live.cachedInputTokens = Math.max(Number(live.cachedInputTokens || 0), Number(archived.cachedInputTokens || 0));
+    live.costUsd = Math.max(Number(live.costUsd || 0), Number(archived.costUsd || 0));
+    live.unpricedTokens = Math.max(Number(live.unpricedTokens || 0), Number(archived.unpricedTokens || 0));
+    live.unpricedModels = [...new Set([...(live.unpricedModels || []), ...(archived.unpricedModels || [])])];
+    live.threads = Math.max(Number(live.threads || 0), Number(archived.threads || 0));
+    live.models = [...mergedModels.values()].sort((a, b) => Number(b.value || 0) - Number(a.value || 0));
+  }
+  activity.days = [...byDay.values()].sort((a, b) => a.day.localeCompare(b.day));
+}
+
 // 统计窗口（30 天）内的天由日志现算，同时写进存储；窗口之前的天从存储里取，费用按当前价格表重算。
 async function attachHistory(provider, activity, entries) {
   const store = await ensureDailyStore();
   const providerStore = store.providers[provider];
   const cutoffTs = activityWindowStartTs();
-  if (mergeDayRecords(providerStore, buildDayRecords(entries, { fromTs: cutoffTs }), { replace: providerStore.rebuild === true })) {
+  if (mergeDayRecords(providerStore, buildDayRecords(entries, { fromTs: cutoffTs }), { replace: providerStore.rebuild === true, provider })) {
     queueDailyStoreSave();
   }
   const cutoffDay = formatLocalIsoDate(new Date(cutoffTs));
+  if (provider === 'antigravity') {
+    mergeArchivedDaysIntoActivity(activity, providerStore, cutoffDay);
+  }
   const viewStart = new Date();
   viewStart.setHours(0, 0, 0, 0);
   viewStart.setDate(viewStart.getDate() - (HISTORY_VIEW_DAYS - 1));
@@ -2925,7 +3050,7 @@ async function backfillProviderHistory(provider) {
     for (const entry of await antigravityReader.collect()) {
       if (entry.ts < cutoffTs) builder.add(entry);
     }
-    mergeDayRecords(providerStore, builder.finish(), { replace: providerStore.rebuild === true });
+    mergeDayRecords(providerStore, builder.finish(), { replace: providerStore.rebuild === true, provider });
     providerStore.backfilled = true;
     providerStore.rebuild = false;
     queueDailyStoreSave(0);
@@ -2953,7 +3078,7 @@ async function backfillProviderHistory(provider) {
     }
     await new Promise((resolve) => setImmediate(resolve));
   }
-  mergeDayRecords(providerStore, builder.finish(), { replace: providerStore.rebuild === true });
+  mergeDayRecords(providerStore, builder.finish(), { replace: providerStore.rebuild === true, provider });
   providerStore.backfilled = true;
   providerStore.rebuild = false;
   queueDailyStoreSave(0);
@@ -3129,7 +3254,7 @@ function syncActivityWindows(provider) {
   if (!Array.isArray(entries) || !activity?.data) return;
   activity.data = {
     ...activity.data,
-    windows: buildWindowsWithAttribution(entries, usage, provider === 'antigravity' ? 'antigravity' : null)
+    windows: buildWindowsWithAttribution(entries, usage, provider === 'antigravity' || provider === 'claude' ? provider : null)
   };
 }
 
@@ -3408,7 +3533,20 @@ function recordUsageSample(provider) {
     ...extraSampleValues(usage)
   };
   const list = usageHistory[provider];
-  list.push(sample);
+  const prev = list[list.length - 1];
+  // 防止短时间连续刷新（如重启/手动连点）塞入大量重复点，导致 24h 曲线抽稀步长被拉大而误断线。
+  const sameAntigravitySample = provider === 'antigravity'
+    && prev
+    && now - Number(prev.t) < 30_000
+    && prev.five === sample.five
+    && prev.week === sample.week
+    && prev.fiveReset === sample.fiveReset
+    && prev.weekReset === sample.weekReset
+    && JSON.stringify(prev.ex || null) === JSON.stringify(sample.ex || null)
+    && JSON.stringify(prev.exr || null) === JSON.stringify(sample.exr || null);
+  if (!sameAntigravitySample) {
+    list.push(sample);
+  }
   const cutoff = now - USAGE_HISTORY_RETENTION_MS;
   while (list.length && list[0].t < cutoff) list.shift();
   if (now - usageHistoryCompactedAt > 3600_000) compactUsageHistory(now);
@@ -3430,8 +3568,14 @@ function refreshUsageHistoryView(provider) {
   const all = usageHistory[provider] || [];
   const recent = all.filter((s) => s.t >= cutoff);
   // IPC 只发近 24 小时并抽稀到 ≤200 个点，别把整份历史塞给渲染层。
-  const step = Math.max(1, Math.ceil(recent.length / USAGE_HISTORY_VIEW_POINTS));
-  const view = recent.filter((_, index) => index % step === 0 || index === recent.length - 1);
+  let view;
+  if (provider === 'antigravity' && recent.length > USAGE_HISTORY_VIEW_POINTS) {
+    // 按 8 分钟时间桶均匀压缩（保留重置前峰值），不会因为某段高密度刷点把其余时段跳抽断线。
+    view = pace.compactSamples(recent, 8 * 60_000, ['five', 'week']);
+  } else {
+    const step = Math.max(1, Math.ceil(recent.length / USAGE_HISTORY_VIEW_POINTS));
+    view = recent.filter((_, index) => index % step === 0 || index === recent.length - 1);
+  }
   state.usageHistory[provider] = view.map(historyPoint);
   // 7 天视图：按小时压缩（重置前峰值保留），约 170–200 个点。
   const weekCutoff = now - USAGE_HISTORY_WEEK_VIEW_MS;
@@ -4450,8 +4594,7 @@ async function writeTouchBarState() {
     const signature = JSON.stringify({ ...payload, updatedAt: null });
     if (signature !== lastTouchBarSignature) {
       lastTouchBarSignature = signature;
-      await fs.mkdir(path.dirname(TOUCHBAR_STATE_PATH), { recursive: true });
-      await fs.writeFile(TOUCHBAR_STATE_PATH, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
+      await writeFileAtomic(TOUCHBAR_STATE_PATH, `${JSON.stringify(payload, null, 2)}\n`);
     }
     await ensureTouchBarHelper();
   } catch {
@@ -4494,6 +4637,48 @@ function createTouchBarPayload() {
   };
 }
 
+// 界面上的分组名：Gemini 组写 Antigravity，Claude/GPT 合组写 GPT/Claude（和卡片右上角一致）。
+function antigravityGroupLabel(group) {
+  const text = String(group || '').trim();
+  if (!text) return '';
+  if (/^gemini$/i.test(text)) return 'Antigravity';
+  if (/claude/i.test(text) && /gpt/i.test(text)) return 'GPT/Claude';
+  return text.slice(0, 24);
+}
+
+function touchBarAntigravityGroup(group) {
+  const text = String(group || '').trim();
+  if (!text) return '';
+  if (/^gemini$/i.test(text)) return '';
+  if (/claude/i.test(text) && /gpt/i.test(text)) return 'GPT/Claude';
+  if (/claude/i.test(text)) return 'Claude';
+  if (/gpt/i.test(text)) return 'GPT';
+  return text.slice(0, 12);
+}
+
+function buildAntigravityTouchBarUsage(usage) {
+  const primary = usage?.primaryWindow || null;
+  const secondary = usage?.secondaryWindow || null;
+  // 和 Claude 的三栏布局统一（5h | 7d | GPT/Claude）：
+  // 主平台（Antigravity/Gemini）显示 5h 和 7d，第三栏只放 GPT/Claude 的 7d，不再分页。
+  const primaryGroup = touchBarAntigravityGroup(primary?.group);
+  const weekExtra = (usage?.extraWindows || []).find((item) => item && item.fold === 'week' && String(item.name || '').trim())
+    || (usage?.extraWindows || []).find((item) => item && item.fold !== 'five' && String(item.name || '').trim())
+    || null;
+  const extra = weekExtra
+    ? [touchBarQuota(
+        touchBarAntigravityGroup(weekExtra.group || weekExtra.label || weekExtra.name) || 'GPT/Claude',
+        weekExtra,
+        { key: `extra:${String(weekExtra.name).trim()}`, provider: 'antigravity' }
+      )]
+    : [];
+  return {
+    five: touchBarQuota(primaryGroup ? `${primaryGroup} 5h` : '5h', primary, { key: 'five', provider: 'antigravity' }),
+    week: touchBarQuota('7d', secondary, { key: 'week', provider: 'antigravity' }),
+    extra
+  };
+}
+
 function createTouchBarProviderPayload(label, usage, iqItems, provider) {
   const latestItems = provider === 'codex' ? mergeCatalogItems(iqItems, codexModelCatalog) : [];
   const newestModels = [...new Set(latestItems.filter((item) => item.isLatest).map((item) => item.modelLabel))]
@@ -4505,6 +4690,14 @@ function createTouchBarProviderPayload(label, usage, iqItems, provider) {
   const displayItems = provider === 'codex'
     ? [...firstPage, ...secondPage]
     : iqItems.slice().sort((a, b) => compareModelVersions(a.modelLabel, b.modelLabel)).slice(0, 6);
+
+  if (provider === 'antigravity') {
+    return {
+      label,
+      usage: buildAntigravityTouchBarUsage(usage),
+      iq: []
+    };
+  }
 
   return {
     label,

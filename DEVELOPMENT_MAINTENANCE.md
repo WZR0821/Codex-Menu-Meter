@@ -2,7 +2,7 @@
 
 ## 1. 文档信息
 
-- 当前基线版本：`2.1.0`
+- 当前基线版本：`2.2.0`
 - 应用名称：Codex Menu Meter
 - Bundle ID：`local.codex-menu-meter`
 - 技术栈：Electron 43、Node.js、原生 Swift Touch Bar helper、Objective-C++ 面板窗口模块（Node-API）
@@ -295,11 +295,23 @@ Google 没有雷达，`renderer.js` 的 `hasRadar()` 只对 codex / claude 返�
   `GetUserStatus` 的返回里有账号邮箱和姓名，不进状态；`csrfToken` 不落盘、不进诊断信息。
 - 返回 `groups[].buckets[]`（`window` 为 `5h` / `weekly`，`remainingFraction`、`resetTime`）。proto3 省略 0：有 `resetTime`
   没 `remainingFraction` 表示用完；剩 1 且没 `resetTime` 表示还没开始计时（`inactive`）。
-- 卡片映射：主组是 Gemini。「一周」卡的大数字是 Gemini 一周，别组的一周以 `fold: 'week'` 并进同一张卡（双道条）；
-  「5 小时」卡优先 Gemini 5h，没有就用别组的 5h，卡片右上角写分组名。窗口对象带 `group`、`label`、`shortLabel`（手机窄屏用）、
-  `fold` 和唯一键 `name`（一周是组名，5 小时是 `<组名> · 5h`，额度采样和提醒按它区分）。免费档（Starter）用真实数据验过，
-  付费档只有单元测试里的模拟结构。
-- Antigravity 没开时报 `antigravity-not-running`，保留上一次的额度。
+- 卡片映射：主组是 Gemini。「一周」卡默认是 Gemini 一周，别组的一周放在 `extraWindows`（`fold: 'week'`）；
+  「5 小时」卡优先 Gemini 5h，没有就用别组的 5h。窗口对象带 `group`、`label`、`shortLabel`（手机窄屏用）、
+  `fold` 和唯一键 `name`（一周是组名，5 小时是 `<组名> · 5h`，额度采样和提醒按它区分）。免费档（Starter）和付费档
+  （Google AI Pro）都用真实数据验过。界面上 Gemini 组写「Antigravity」，Claude/GPT 组写「GPT/Claude」
+  （`renderer.js` 的 `displayQuotaGroup`、`mobile.js` 的 `displayGroupName`、`main.js` 的 `antigravityGroupLabel`）。
+- 本机有几个活着的 hub 时按写入时间从新到旧依次试（`findLanguageServers`）。
+- 后台读取（2.2.0）：本机服务都读不到时，`readAntigravityUsageFromCloud` 用 `security find-generic-password -s gemini -a antigravity -w`
+  读 Antigravity 存的登录信息（`go-keyring-base64:` 前缀的 JSON，`token.refresh_token` / `access_token` / `expiry`），
+  向 `oauth2.googleapis.com/token` 换短期访问令牌，再请求 `daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary`
+  （返回结构和本机服务一样）与 `v1internal:loadCodeAssist`（`paidTier` / `currentTier` 当套餐名）。
+  - 换令牌要用 Antigravity 自己的「已安装应用」OAuth 客户端：`discoverOAuthClients` 运行时在
+    `/Applications/Antigravity.app/Contents/Resources/bin/language_server` 里按正则找客户端 ID 和 `GOCSPX-` 密钥（分块读、按文件大小和
+    修改时间缓存），逐对试，记住试通的那对。**不要把它们写进源码**（GitHub 推送保护会拦，也不该公开）。
+  - 所有组合都被拒后，同一个刷新令牌 10 分钟内不再重试（`OAUTH_FAILURE_BACKOFF_MS`）。
+  - 访问令牌只在内存里缓存（`cloudTokenCache`），不写盘、不写回钥匙串、不进状态和诊断信息。
+  - 单元测试里传了自定义 `root` 而没传云端依赖时不会碰宿主机钥匙串（`allowCloudFallback`）。
+- 两条路都读不到时报 `antigravity-not-running`，保留上一次的额度。
 
 Token 活动（`createAntigravityActivityReader`，30 秒快照）：
 
@@ -312,7 +324,29 @@ Token 活动（`createAntigravityActivityReader`，30 秒快照）：
 - 口径和 Claude 一致：总量 = 输入 + 缓存写 + 缓存读 + 输出，读写 = 输入 + 缓存写 + 输出，命中率 = 缓存读 / 全部输入。
   Gemini 型号不在价格表里，费用写「未定价」（额度去向显示 `attrUnpriced`），命中率不分色。
 - `buildWindowsWithAttribution` 对 Antigravity 按窗口所属的组筛记录（`antigravityEntriesForGroup`：Gemini 组只算 Gemini 型号，
-  其他组算其余型号）。按天存档、1 年视图、周报、按小时分布和 5 小时窗口还原都走第 6.4 节的同一套代码。
+  Claude/GPT 合组算其余型号，单独的 Claude 组或 GPT 组只算这一家）。按天存档、1 年视图、周报、按小时分布和 5 小时窗口还原都走第 6.4 节的同一套代码。
+- Antigravity 里删掉或回滚一段对话时，`gen_metadata` 里那段的用量会被一起删掉（11-29 实测：先用 Opus、再换 Gemini 重发同一句，
+  Opus 那段的 gen_metadata 全没了，steps 表被重写）。所以按天存档按「型号 × 分档」取较大值合并（`daily-store.js` 的
+  `mergeModelDayRecord`，加权值按 `WEIGHT_COEFFICIENTS` 各平台自己的系数重算），近 30 天的视图也用存档补回
+  现扫少掉的型号（`main.js` 的 `mergeArchivedDaysIntoActivity`，只对 Antigravity）。
+
+专项额度切换（2.2.0，桌面 `renderer.js`、手机 `mobile.js` 两份同样的逻辑）：
+
+- Claude 的一周卡（Claude ↔ Fable 等专项周限额）和 Antigravity 的两张卡（Antigravity ↔ GPT/Claude）右上角是切换按钮
+  （`buildQuotaCardOptions` / `buildMobileQuotaOptions`）。取代了 1.1.0–2.1.0 的「一周卡里第二道进度条」。
+- 选择存在 localStorage（桌面 `cmm.quotaCardMode`，手机 `cmm.mobile.quotaCardMode`）：Claude 按 `claude:<卡>` 存选项 id，
+  Antigravity 两张卡共用一个键、存分组名，两张卡各找同组的那一项；旧版存的 `primary` / `secondary` 照样认。
+- 切过去后卡片明细和额度去向用主进程按窗口名算好的那份（`activity.windows.extras[<窗口名>]`，`extraActivityWindow`）：
+  Antigravity 按分组筛型号，Claude 按名字里的型号家族（`claudeEntriesForScope`，Fable → 型号含 fable）。
+  按入口划分的限额（OAuth 应用等）本机日志分不出来，不给数据，卡片就不显示本机明细。手机端由 `sanitizeExtraActivityWindows` 转发。
+- 没显示的那一项剩余 ≤10% 时，按钮上有红点（`.quota-toggle-alert`）；卡片本身剩余 ≤10% 时照旧整张变红（`.critical`）。
+
+Touch Bar（2.2.0）：Antigravity 固定三栏 `5h | 7d | GPT/Claude`（`buildAntigravityTouchBarUsage`），不翻页；Swift 端标签在
+百分比和倒计时前截断（`drawTruncatedText`），栏宽小于 145pt 时收紧边距和字号。
+
+额度曲线（2.2.0）：Antigravity 最多四条线（两组各 5h / 一周，`trendSeriesFor` / `miniTrendSeries`），图例换行；30 秒内完全相同的
+采样（含重置时间）只记一次；近 24 小时视图超过 200 点时按 8 分钟桶压缩（`pace.compactSamples`）。按小时分布里，
+另一组的 5 小时窗口带 `group` 和 `alt`，文字注明分组、色块换色（`cards.js` 的 `hoursHtml`）。
 
 ## 7. 前台应用自动切换
 
@@ -639,7 +673,9 @@ npm run qa:render -- test/fixtures/qa-state.json claude radar /tmp/cmm-claude-ra
 `qa-render.js` 的常用环境变量：`CMM_QA_TOKEN_RANGE=week|month|year|recap` 切 Token 活动的范围，
 `CMM_QA_OPEN_QUOTA=1` 展开额度明细，`CMM_QA_OPEN_TOKEN=1` 展开「统计详情」，`CMM_QA_MEASURE=1` 打印尺寸，
 `CMM_QA_EVAL='<表达式>'` 截图前在页面里求值，`CMM_QA_APPEARANCE=dark` 深色。展开好几块明细时内容会超过面板上限，
-脚本默认报「需要滚动」，加 `CMM_QA_ALLOW_SCROLL=1` 只截图。README 截图用 `scripts/make-demo-state.js` 生成的合成数据拍。
+脚本默认报「需要滚动」，加 `CMM_QA_ALLOW_SCROLL=1` 只截图。`CMM_QA_TOGGLE_QUOTA=N` 截图前点 N 次卡片右上角的切换按钮。
+2.2.0 起每次运行用一个全新的临时数据目录（切换状态等存在 localStorage，不会带到下一次），页面里出现的报错会让脚本失败。
+README 截图用 `scripts/make-demo-state.js` 生成的合成数据拍（演示数据里 Claude 有 Fable、Google 有 GPT/Claude 组的专项用量）。
 
 手机 QA：
 

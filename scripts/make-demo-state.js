@@ -424,7 +424,7 @@ function attribution({ summary, projects, costUsd, unpricedTokens }) {
 }
 
 // groups：Antigravity 的 5 小时卡和一周卡各按哪组型号算（不给就是全部型号）。
-function activitySlice(provider, { today, now, fiveHour, week, samples, currentFive = null, groups = null }) {
+function activitySlice(provider, { today, now, fiveHour, week, samples, currentFive = null, groups = null, extras = null }) {
   const profile = PROFILES[provider];
   const all = generateDays(profile, { today, now });
   const cutoffDay = isoDay(addDays(today, -(WINDOW_DAYS - 1)));
@@ -442,7 +442,14 @@ function activitySlice(provider, { today, now, fiveHour, week, samples, currentF
       pricingSource: 'litellm',
       windows: {
         fiveHour: summarizeWindow(fiveDays, { ...fiveHour, endAt: now }).summary,
-        week: { ...weekWindow.summary, attribution: attribution(weekWindow) }
+        week: { ...weekWindow.summary, attribution: attribution(weekWindow) },
+        // 专项限额（Claude 的 Fable、Antigravity 的 Claude/GPT 组）各自的本机用量，键是窗口名（2.2.0）。
+        ...(extras ? {
+          extras: Object.fromEntries(extras.map((extra) => {
+            const extraWindow = summarizeWindow(restrictDays(days, extra.match), { ...extra.window, endAt: now });
+            return [extra.name, { ...extraWindow.summary, attribution: attribution(extraWindow) }];
+          }))
+        } : {})
       },
       days,
       history: {
@@ -567,7 +574,8 @@ function main() {
       fiveHour: { startAt: claudeFiveResetAt - 5 * HOUR_MS, basis: 'cycle' },
       week: { startAt: claudeWeekResetAt - 7 * DAY_MS, basis: 'cycle' },
       samples: usageHistory.claude,
-      currentFive: { startAt: claudeFiveResetAt - 5 * HOUR_MS, endAt: claudeFiveResetAt, peak: 18 }
+      currentFive: { startAt: claudeFiveResetAt - 5 * HOUR_MS, endAt: claudeFiveResetAt, peak: 18 },
+      extras: [{ name: 'Fable', match: (model) => /fable/i.test(model), window: { startAt: claudeWeekResetAt - 7 * DAY_MS, basis: 'cycle' } }]
     }),
     // Antigravity 免费档（Starter）的样子：Gemini 只有一周额度，Claude/GPT 有 5 小时和一周，后者并进「一周」卡。
     antigravityUsage: usage({
@@ -587,7 +595,8 @@ function main() {
       week: { startAt: geminiWeekResetAt - 7 * DAY_MS, basis: 'cycle' },
       samples: usageHistory.antigravity,
       currentFive: { startAt: agFiveResetAt - 5 * HOUR_MS, endAt: agFiveResetAt, peak: 24 },
-      groups: { fiveHour: (model) => !isGeminiModel(model), week: isGeminiModel }
+      groups: { fiveHour: (model) => !isGeminiModel(model), week: isGeminiModel },
+      extras: [{ name: 'Claude/GPT', match: (model) => !isGeminiModel(model), window: { startAt: agWeekResetAt - 7 * DAY_MS, basis: 'cycle' } }]
     }),
     codexStatus: status('codex', now),
     claudeStatus: status('claude', now),

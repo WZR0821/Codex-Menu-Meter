@@ -17,12 +17,52 @@ const os = require('os');
 const path = require('path');
 const http = require('http');
 const https = require('https');
+const { execFile } = require('child_process');
+const { promisify } = require('util');
 const { fileURLToPath } = require('url');
+
+const execFileAsync = promisify(execFile);
 
 const LS_SERVICE_PATH = '/exa.language_server_pb.LanguageServerService/';
 const LS_TIMEOUT_MS = 8_000;
 const LS_MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 const REQUEST_METADATA = Object.freeze({ metadata: { ideName: 'antigravity', extensionName: 'antigravity', locale: 'en' } });
+
+// 后台回退（Antigravity 未运行或关闭窗口退出时）：读取 Antigravity 写入钥匙串的 OAuth 凭据，
+// 仅在内存里刷新短期 access_token（不写盘、不改写 Antigravity 钥匙串、不进状态），直连只读额度接口。
+const ANTIGRAVITY_KEYCHAIN_SERVICE = 'gemini';
+const ANTIGRAVITY_KEYCHAIN_ACCOUNT = 'antigravity';
+const GOOGLE_OAUTH_HOST = 'oauth2.googleapis.com';
+const GOOGLE_OAUTH_TOKEN_PATH = '/token';
+const CLOUD_CODE_HOST = 'daily-cloudcode-pa.googleapis.com';
+const CLOUD_CODE_QUOTA_PATH = '/v1internal:retrieveUserQuotaSummary';
+const CLOUD_CODE_ASSIST_PATH = '/v1internal:loadCodeAssist';
+const CLOUD_CODE_USER_AGENT = 'antigravity/2.35.2';
+const CLOUD_ACCESS_MARGIN_MS = 60_000;
+const CLOUD_ASSIST_BODY = Object.freeze({
+  metadata: { ideType: 'ANTIGRAVITY', platform: 'PLATFORM_UNSPECIFIED', pluginType: 'GEMINI' }
+});
+
+// 刷新令牌要用 Antigravity 自己的 OAuth 客户端（Google「已安装应用」类客户端）。客户端 ID 和密钥不写进源码，
+// 用到时从本机装的 Antigravity 语言服务程序里找出来，只放内存：语言服务里带了几组，逐对试一次，
+// 试通的那对记住，Antigravity 升级换了程序就重新找。
+const ANTIGRAVITY_APP_PATHS = Object.freeze([
+  '/Applications/Antigravity.app',
+  path.join(os.homedir(), 'Applications', 'Antigravity.app')
+]);
+const LANGUAGE_SERVER_IN_APP = path.join('Contents', 'Resources', 'bin', 'language_server');
+const OAUTH_CLIENT_ID_PATTERN = /\d{6,}-[a-z0-9]{32}\.apps\.googleusercontent\.com/g;
+const OAUTH_CLIENT_SECRET_PATTERN = /GOCSPX-[A-Za-z0-9_-]{28}/g;
+const OAUTH_SCAN_CHUNK_BYTES = 8 * 1024 * 1024;
+const OAUTH_SCAN_OVERLAP_BYTES = 256;
+const OAUTH_SCAN_MAX_EACH = 6;
+// 所有组合都被拒（令牌被撤销、退出登录）后，同一个刷新令牌这段时间内不再重试，免得每 2 分钟连发一串请求。
+const OAUTH_FAILURE_BACKOFF_MS = 10 * 60_000;
+
+let cloudTokenCache = null;
+let oauthClientCache = { key: null, pairs: [] };
+let oauthWorkingPair = null;
+let oauthFailure = null;
 
 // 主分组：大数字和曲线跟着它走。Antigravity 里 Gemini 是默认模型，其余（Claude、GPT-OSS）是另一组。
 const MAIN_GROUP_KEY = 'gemini';
@@ -74,14 +114,14 @@ function normalizeHub(info) {
   };
 }
 
-// 退出不干净时会留下旧的 hub 文件：只认进程还活着的，几个都活着取最新写的。
-async function findLanguageServer({ root = antigravityRoot(), isAlive = isProcessAlive } = {}) {
+// 退出不干净时会留下旧的 hub 文件：只认进程还活着的，按写入时间从新到旧排序，依次尝试。
+async function findLanguageServers({ root = antigravityRoot(), isAlive = isProcessAlive } = {}) {
   const dir = path.join(root, 'daemon');
   let names;
   try {
     names = await fs.readdir(dir);
   } catch {
-    return null;
+    return [];
   }
   const candidates = [];
   for (const name of names) {
@@ -96,7 +136,12 @@ async function findLanguageServer({ root = antigravityRoot(), isAlive = isProces
     }
   }
   candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
-  return candidates[0] || null;
+  return candidates;
+}
+
+async function findLanguageServer(options = {}) {
+  const hubs = await findLanguageServers(options);
+  return hubs[0] || null;
 }
 
 function postOnce(transport, port, hub, method, payload, timeoutMs) {
@@ -228,20 +273,24 @@ function bucketWindow(bucket) {
 }
 
 function planLabelOf(status) {
-  const tier = status?.userStatus?.userTier;
-  const name = String(tier?.name || '').trim()
+  const rawName = status?.userStatus?.userTier?.name
+    || status?.paidTier?.name
+    || status?.currentTier?.name
+    || '';
+  const name = String(rawName).trim()
     .replace(/^google\s+antigravity\s+/i, '')
-    .replace(/^antigravity\s+/i, '')
+    .replace(/^antigravity(?:\s+|$)/i, '')
     .replace(/\s+quota$/i, '')
     .trim();
   return name ? name.slice(0, 32) : null;
 }
 
 // 映射到 GPT / Claude 的两张卡：
-//   「一周」卡：大数字是 Gemini 的一周；另一组的一周并进卡里（大数字右侧 + 下面一道细条，同 Claude 的 Fable）。
-//   「5 小时」卡：Gemini 有 5 小时窗口就用它，另一组的 5 小时同样并进来；Gemini 没有（免费档就没有）时
-//     直接显示另一组的 5 小时，卡片标题后注明是哪一组。
-// group 字段是卡片标题后的分组名；extraWindows 里的 fold 指明并进哪张卡，label 是显示名，
+//   「一周」卡：默认显示 Gemini 的一周；另一组的一周放进 extraWindows（fold: 'week'），
+//     卡片右上角的切换按钮在两组之间切（2.2.0 起，和 Claude 的 Fable 同一套）。
+//   「5 小时」卡：Gemini 有 5 小时窗口就用它，另一组的 5 小时同样可切过去（fold: 'five'）；Gemini 没有（免费档就没有）时
+//     直接显示另一组的 5 小时，卡片右上角注明是哪一组。
+// group 字段是分组名（界面上 Gemini 写 Antigravity、Claude/GPT 写 GPT/Claude）；extraWindows 里的 fold 指明属于哪张卡，label 是显示名，
 // name 是历史采样和提醒用的唯一键（一周就是组名，5 小时加「 · 5h」）。
 function normalizeAntigravityUsage(summary, status = null) {
   const rawGroups = Array.isArray(summary?.response?.groups)
@@ -300,18 +349,333 @@ function normalizeAntigravityUsage(summary, status = null) {
   };
 }
 
-async function readAntigravityUsage({ root = antigravityRoot(), isAlive = isProcessAlive, call = callLanguageServer } = {}) {
-  const hub = await findLanguageServer({ root, isAlive });
-  if (!hub) throw codedError('antigravity-not-running');
-  const [summary, status] = await Promise.all([
-    call(hub, 'RetrieveUserQuotaSummary').catch((error) => ({ error })),
-    // 套餐只是标题上的一个标注，读不到不能拖住额度本身。
-    call(hub, 'GetUserStatus', REQUEST_METADATA, { timeoutMs: 6_000 }).catch(() => null)
-  ]);
-  if (summary?.error) throw summary.error;
+// ---- 后台 OAuth 回退（Antigravity 未运行或关闭窗口退出时） ----
+
+function parseKeyringCredentials(raw) {
+  const text = String(raw || '').trim();
+  if (!text) return null;
+  let jsonText = text;
+  if (text.startsWith('go-keyring-base64:')) {
+    try {
+      jsonText = Buffer.from(text.slice('go-keyring-base64:'.length), 'base64').toString('utf8');
+    } catch {
+      return null;
+    }
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(jsonText);
+  } catch {
+    return null;
+  }
+  const token = parsed?.token && typeof parsed.token === 'object' ? parsed.token : parsed;
+  const accessToken = typeof token?.access_token === 'string' ? token.access_token.trim() : '';
+  const refreshToken = typeof token?.refresh_token === 'string' ? token.refresh_token.trim() : '';
+  if (!accessToken && !refreshToken) return null;
+  const parsedExpiry = Date.parse(token?.expiry);
+  return {
+    accessToken,
+    refreshToken,
+    expiresAt: Number.isFinite(parsedExpiry) ? parsedExpiry : null
+  };
+}
+
+async function readAntigravityCredentials() {
+  if (process.platform !== 'darwin') return null;
+  try {
+    const { stdout } = await execFileAsync(
+      '/usr/bin/security',
+      ['find-generic-password', '-s', ANTIGRAVITY_KEYCHAIN_SERVICE, '-a', ANTIGRAVITY_KEYCHAIN_ACCOUNT, '-w'],
+      { timeout: 5_000, maxBuffer: 1024 * 1024 }
+    );
+    return parseKeyringCredentials(stdout);
+  } catch {
+    return null;
+  }
+}
+
+function httpsPostJson(host, requestPath, headers, payload, timeoutMs = LS_TIMEOUT_MS) {
+  return new Promise((resolve, reject) => {
+    const body = typeof payload === 'string' ? payload : JSON.stringify(payload || {});
+    const request = https.request({
+      host,
+      path: requestPath,
+      method: 'POST',
+      timeout: timeoutMs,
+      headers: {
+        ...headers,
+        'Content-Length': Buffer.byteLength(body)
+      }
+    }, (response) => {
+      const chunks = [];
+      let size = 0;
+      response.on('data', (chunk) => {
+        size += chunk.length;
+        if (size > LS_MAX_RESPONSE_BYTES) {
+          request.destroy(codedError('antigravity-bad-data'));
+          return;
+        }
+        chunks.push(chunk);
+      });
+      response.on('end', () => {
+        const text = Buffer.concat(chunks).toString('utf8');
+        let parsed = null;
+        try {
+          parsed = text ? JSON.parse(text) : {};
+        } catch {
+          if (response.statusCode === 200) {
+            reject(codedError('antigravity-bad-data'));
+            return;
+          }
+        }
+        if (response.statusCode !== 200) {
+          const error = new Error(`HTTP ${response.statusCode}`);
+          error.status = response.statusCode;
+          error.oauthError = parsed?.error || null;
+          reject(error);
+          return;
+        }
+        resolve(parsed);
+      });
+      response.on('error', reject);
+    });
+    request.on('timeout', () => {
+      const error = new Error('timeout');
+      error.name = 'AbortError';
+      request.destroy(error);
+    });
+    request.on('error', reject);
+    request.end(body);
+  });
+}
+
+// 在程序文件里找 OAuth 客户端 ID 和密钥：分块按 latin1 读（块之间留一段重叠，跨块的也找得到），
+// 不把两百多 MB 的程序整个读进内存。
+async function scanOAuthClients(file, { chunkBytes = OAUTH_SCAN_CHUNK_BYTES } = {}) {
+  const ids = new Set();
+  const secrets = new Set();
+  const handle = await fs.open(file, 'r');
+  try {
+    const buffer = Buffer.alloc(chunkBytes + OAUTH_SCAN_OVERLAP_BYTES);
+    let carry = 0;
+    let position = 0;
+    for (;;) {
+      const { bytesRead } = await handle.read(buffer, carry, chunkBytes, position);
+      if (!bytesRead) break;
+      position += bytesRead;
+      const length = carry + bytesRead;
+      const text = buffer.toString('latin1', 0, length);
+      for (const match of text.matchAll(OAUTH_CLIENT_ID_PATTERN)) if (ids.size < OAUTH_SCAN_MAX_EACH) ids.add(match[0]);
+      for (const match of text.matchAll(OAUTH_CLIENT_SECRET_PATTERN)) if (secrets.size < OAUTH_SCAN_MAX_EACH) secrets.add(match[0]);
+      carry = Math.min(OAUTH_SCAN_OVERLAP_BYTES, length);
+      buffer.copy(buffer, 0, length - carry, length);
+    }
+  } finally {
+    await handle.close();
+  }
+  const pairs = [];
+  for (const id of ids) for (const secret of secrets) pairs.push({ id, secret });
+  return pairs;
+}
+
+async function discoverOAuthClients({ appPaths = ANTIGRAVITY_APP_PATHS } = {}) {
+  for (const appPath of appPaths) {
+    const file = path.join(appPath, LANGUAGE_SERVER_IN_APP);
+    let stat;
+    try {
+      stat = await fs.stat(file);
+    } catch {
+      continue;
+    }
+    if (!stat.isFile()) continue;
+    const key = `${file}:${stat.size}:${stat.mtimeMs}`;
+    if (oauthClientCache.key !== key) {
+      oauthClientCache = { key, pairs: await scanOAuthClients(file) };
+    }
+    return oauthClientCache.pairs;
+  }
+  return [];
+}
+
+function pairKey(pair) {
+  return `${pair.id}\n${pair.secret}`;
+}
+
+function oauthAuthError() {
+  const authError = new Error('Antigravity OAuth expired');
+  authError.status = 401;
+  return authError;
+}
+
+async function refreshAntigravityOAuth(refreshToken, {
+  timeoutMs = LS_TIMEOUT_MS,
+  findClients = discoverOAuthClients,
+  post = httpsPostJson,
+  now = Date.now()
+} = {}) {
+  if (oauthFailure && oauthFailure.refreshToken === refreshToken && now - oauthFailure.at < OAUTH_FAILURE_BACKOFF_MS) {
+    throw oauthAuthError();
+  }
+  const pairs = await findClients();
+  // 装的 Antigravity 里找不到客户端：等同于没装，按「没在运行」报。
+  if (!pairs.length) throw codedError('antigravity-not-running');
+  const known = oauthWorkingPair && pairs.find((pair) => pairKey(pair) === oauthWorkingPair);
+  // 已知能用的那对被拒，说明是令牌本身失效，不必再试别的组合。
+  const ordered = known ? [known] : pairs;
+  for (const pair of ordered) {
+    const form = new URLSearchParams({
+      client_id: pair.id,
+      client_secret: pair.secret,
+      refresh_token: refreshToken,
+      grant_type: 'refresh_token'
+    }).toString();
+    let raw;
+    try {
+      raw = await post(
+        GOOGLE_OAUTH_HOST,
+        GOOGLE_OAUTH_TOKEN_PATH,
+        { 'Content-Type': 'application/x-www-form-urlencoded' },
+        form,
+        timeoutMs
+      );
+    } catch (error) {
+      // 4xx：这对客户端不对（invalid_client / unauthorized_client）或令牌失效，换下一对；网络和 5xx 直接报，下次再试。
+      if (Number(error?.status) >= 400 && Number(error?.status) < 500) continue;
+      throw error;
+    }
+    const accessToken = typeof raw?.access_token === 'string' ? raw.access_token.trim() : '';
+    if (!accessToken) throw codedError('antigravity-bad-data');
+    oauthWorkingPair = pairKey(pair);
+    oauthFailure = null;
+    const expiresIn = Number(raw?.expires_in);
+    return {
+      accessToken,
+      refreshToken: typeof raw?.refresh_token === 'string' && raw.refresh_token.trim() ? raw.refresh_token.trim() : refreshToken,
+      expiresAt: Number.isFinite(expiresIn) && expiresIn > 0 ? Date.now() + expiresIn * 1000 : Date.now() + 3000_000
+    };
+  }
+  oauthFailure = { refreshToken, at: now };
+  throw oauthAuthError();
+}
+
+async function callCloudCodeApi(accessToken, endpointPath, body, { timeoutMs = LS_TIMEOUT_MS } = {}) {
+  return httpsPostJson(
+    CLOUD_CODE_HOST,
+    endpointPath,
+    {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+      'User-Agent': CLOUD_CODE_USER_AGENT
+    },
+    body || {},
+    timeoutMs
+  );
+}
+
+async function resolveCloudAccessToken(creds, { forceRefresh = false, refreshOAuth = refreshAntigravityOAuth, now = Date.now() } = {}) {
+  const cachedMatches = cloudTokenCache
+    && (!creds.refreshToken || cloudTokenCache.sourceRefreshToken === creds.refreshToken);
+  const candidate = !forceRefresh && cachedMatches
+    ? cloudTokenCache
+    : !forceRefresh
+      ? creds
+      : null;
+
+  if (candidate?.accessToken && candidate.expiresAt && candidate.expiresAt - now >= CLOUD_ACCESS_MARGIN_MS) {
+    return { accessToken: candidate.accessToken, refreshed: false };
+  }
+
+  const activeRefreshToken = (cachedMatches && cloudTokenCache?.refreshToken) || creds.refreshToken;
+  if (!activeRefreshToken) {
+    if (!forceRefresh && creds.accessToken) return { accessToken: creds.accessToken, refreshed: false };
+    const authError = new Error('Antigravity OAuth expired');
+    authError.status = 401;
+    throw authError;
+  }
+  const refreshed = await refreshOAuth(activeRefreshToken);
+  cloudTokenCache = {
+    sourceRefreshToken: creds.refreshToken || activeRefreshToken,
+    refreshToken: refreshed.refreshToken || activeRefreshToken,
+    accessToken: refreshed.accessToken,
+    expiresAt: refreshed.expiresAt
+  };
+  return { accessToken: refreshed.accessToken, refreshed: true };
+}
+
+async function readAntigravityUsageFromCloud({
+  readCredentials = readAntigravityCredentials,
+  refreshOAuth = refreshAntigravityOAuth,
+  callCloud = callCloudCodeApi,
+  now = Date.now()
+} = {}) {
+  const creds = await readCredentials();
+  if (!creds) return null;
+
+  let { accessToken, refreshed } = await resolveCloudAccessToken(creds, { forceRefresh: false, refreshOAuth, now });
+  let summary;
+  try {
+    summary = await callCloud(accessToken, CLOUD_CODE_QUOTA_PATH, {});
+  } catch (error) {
+    if ((error?.status === 401 || error?.status === 403) && !refreshed && creds.refreshToken) {
+      ({ accessToken } = await resolveCloudAccessToken(creds, { forceRefresh: true, refreshOAuth, now }));
+      summary = await callCloud(accessToken, CLOUD_CODE_QUOTA_PATH, {});
+    } else {
+      throw error;
+    }
+  }
+  const status = await callCloud(accessToken, CLOUD_CODE_ASSIST_PATH, CLOUD_ASSIST_BODY, { timeoutMs: 6_000 }).catch(() => null);
   const usage = normalizeAntigravityUsage(summary, status);
   if (!usage) throw codedError('antigravity-bad-data');
   return usage;
+}
+
+function clearAntigravityCloudTokenCache() {
+  cloudTokenCache = null;
+}
+
+async function readAntigravityUsage({
+  root = antigravityRoot(),
+  isAlive = isProcessAlive,
+  call = callLanguageServer,
+  readCredentials = null,
+  refreshOAuth = refreshAntigravityOAuth,
+  callCloud = callCloudCodeApi,
+  allowCloudFallback = null
+} = {}) {
+  const hubs = await findLanguageServers({ root, isAlive });
+  let localError = null;
+  for (const hub of hubs) {
+    const [summary, status] = await Promise.all([
+      call(hub, 'RetrieveUserQuotaSummary').catch((error) => ({ error })),
+      // 套餐只是标题上的一个标注，读不到不能拖住额度本身。
+      call(hub, 'GetUserStatus', REQUEST_METADATA, { timeoutMs: 6_000 }).catch(() => null)
+    ]);
+    if (summary?.error) {
+      localError = summary.error;
+      if (summary.error?.status === 401 || summary.error?.status === 403 || summary.error?.code === 'antigravity-bad-data') {
+        break;
+      }
+      continue;
+    }
+    const usage = normalizeAntigravityUsage(summary, status);
+    if (usage) return usage;
+    localError = codedError('antigravity-bad-data');
+  }
+
+  // 显式传了自定义 root（如隔离单测）且未指定云端依赖时，不触碰宿主机钥匙串。
+  const canUseCloud = allowCloudFallback !== null
+    ? Boolean(allowCloudFallback)
+    : Boolean(readCredentials) || root === antigravityRoot();
+  if (canUseCloud) {
+    const cloudUsage = await readAntigravityUsageFromCloud({
+      readCredentials: readCredentials || readAntigravityCredentials,
+      refreshOAuth,
+      callCloud
+    });
+    if (cloudUsage) return cloudUsage;
+  }
+
+  throw localError || codedError('antigravity-not-running');
 }
 
 // ---- 本机 token 记录 ----
@@ -731,8 +1095,15 @@ function createAntigravityActivityReader({
 module.exports = {
   antigravityRoot,
   findLanguageServer,
+  findLanguageServers,
   normalizeHub,
   callLanguageServer,
+  parseKeyringCredentials,
+  readAntigravityCredentials,
+  refreshAntigravityOAuth,
+  callCloudCodeApi,
+  readAntigravityUsageFromCloud,
+  clearAntigravityCloudTokenCache,
   normalizeAntigravityUsage,
   readAntigravityUsage,
   decodeMessage,

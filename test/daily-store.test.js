@@ -107,6 +107,48 @@ test('merging keeps the larger record unless rebuilding, and tracks coverage', (
   assert.equal(codex.coverageStart, '2026-09-01');
 });
 
+test('merging preserves archived models when sessions for one model were deleted on the same day', () => {
+  const store = normalizeStore(null);
+  const ag = store.providers.antigravity;
+  // 先记录当天用 Opus 5.5 跑出的 30 万 token
+  mergeDayRecords(ag, buildDayRecords([
+    entry('2026-11-29', { model: 'claude-opus-5-5-high', baseInputTokens: 100_000, cachedInputTokens: 190_000, outputTokens: 10_000, tokens: 300_000, ioTokens: 110_000, inputTokens: 290_000 })
+  ]));
+  // 随后 Opus 会话被删，当天现扫只剩 Gemini 4 Neon 的 80 万 token（总量超过 30 万）
+  const changed = mergeDayRecords(ag, buildDayRecords([
+    entry('2026-11-29', { model: 'gemini-4-neon', baseInputTokens: 200_000, cachedInputTokens: 580_000, outputTokens: 20_000, tokens: 800_000, ioTokens: 220_000, inputTokens: 780_000 })
+  ]));
+  assert.equal(changed, true);
+  const merged = ag.days['2026-11-29'];
+  assert.ok(merged.m['claude-opus-5-5-high'], 'archived Opus 5.5 model must be preserved');
+  assert.ok(merged.m['gemini-4-neon'], 'new Gemini 4 Neon model must be added');
+  assert.equal(merged.t, 1_100_000);
+  const summary = summarizeDayRecord('2026-11-29', merged);
+  assert.deepEqual(summary.models.map((item) => item.model), ['gemini-4-neon', 'claude-opus-5-5-high']);
+});
+
+test('a per-model merge recomputes the weighted value with the provider\'s own coefficients', () => {
+  const store = normalizeStore(null);
+  const codex = store.providers.codex;
+  // Codex 的加权：未缓存输入 1 倍、缓存读 0.1 倍、输出 6 倍（codex-token-activity.js）
+  const codexEntry = (model, base, read, output) => entry('2026-11-20', {
+    model, baseInputTokens: base, cachedInputTokens: read, outputTokens: output,
+    weighted: base + read * 0.1 + output * 6
+  });
+  mergeDayRecords(codex, buildDayRecords([codexEntry('gpt-6.2-sol', 1_000, 10_000, 1_000)]), { provider: 'codex' });
+  // 第二次扫描：原来那个型号的记录没了，换成另一个更大的型号；两个都要留下，加权按 Codex 的系数重算
+  const changed = mergeDayRecords(codex, buildDayRecords([codexEntry('gpt-6.2-astra', 2_000, 20_000, 2_000)]), { provider: 'codex' });
+  assert.equal(changed, true);
+  const merged = codex.days['2026-11-20'];
+  assert.deepEqual(Object.keys(merged.m).sort(), ['gpt-6.2-astra', 'gpt-6.2-sol']);
+  assert.equal(merged.w, (1_000 + 1_000 + 6_000) + (2_000 + 2_000 + 12_000));
+  assert.equal(merged.t, 12_000 + 24_000);
+
+  // 同一批记录再扫一次：不算变化，数字不翻倍
+  assert.equal(mergeDayRecords(codex, buildDayRecords([codexEntry('gpt-6.2-astra', 2_000, 20_000, 2_000)]), { provider: 'codex' }), false);
+  assert.equal(codex.days['2026-11-20'].t, 36_000);
+});
+
 test('store round-trips, rebuilds on version change and prunes old days', () => {
   const store = normalizeStore(null);
   mergeDayRecords(store.providers.claude, buildDayRecords([entry('2024-01-01'), entry('2026-11-01')]));

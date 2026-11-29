@@ -181,7 +181,13 @@ const FIVE_HOUR_WINDOWS_LIMIT = 240;
 function sanitizeFiveHourWindows(list) {
   if (!Array.isArray(list)) return [];
   return list.slice(-FIVE_HOUR_WINDOWS_LIMIT)
-    .map((item) => ({ startAt: safeNumber(item?.startAt), endAt: safeNumber(item?.endAt), peak: safeNumber(item?.peak) }))
+    .map((item) => ({
+      startAt: safeNumber(item?.startAt),
+      endAt: safeNumber(item?.endAt),
+      peak: safeNumber(item?.peak),
+      ...(item?.group ? { group: String(item.group).slice(0, 24) } : {}),
+      ...(item?.alt ? { alt: true } : {})
+    }))
     .filter((item) => item.startAt !== null && item.endAt !== null && item.peak !== null && item.endAt > item.startAt);
 }
 
@@ -262,7 +268,8 @@ function sanitizeActivitySlice(slice) {
       pricingAsOf: ISO_DAY.test(String(data.pricingAsOf || '')) ? String(data.pricingAsOf) : null,
       windows: data.windows ? {
         fiveHour: sanitizeActivityWindow(data.windows.fiveHour),
-        week: sanitizeActivityWindow(data.windows.week)
+        week: sanitizeActivityWindow(data.windows.week),
+        extras: sanitizeExtraActivityWindows(data.windows.extras)
       } : null,
       days: Array.isArray(data.days) ? data.days.slice(-30).map(sanitizeActivityDay) : [],
       history: sanitizeActivityHistory(data.history),
@@ -304,6 +311,18 @@ function sanitizeActivityWindow(windowValue) {
   const attribution = sanitizeAttribution(windowValue.attribution);
   if (attribution) sanitized.attribution = attribution;
   return sanitized;
+}
+
+// 专项窗口（Antigravity 的 GPT/Claude 组、Claude 的 Fable 等）各自的本机用量，键是窗口名。
+function sanitizeExtraActivityWindows(value) {
+  if (!value || typeof value !== 'object') return null;
+  const result = {};
+  for (const [name, windowValue] of Object.entries(value).slice(0, 8)) {
+    const key = String(name || '').trim().slice(0, 80);
+    const sanitized = sanitizeActivityWindow(windowValue);
+    if (key && sanitized) result[key] = sanitized;
+  }
+  return Object.keys(result).length ? result : null;
 }
 
 function sanitizeIqItem(item) {

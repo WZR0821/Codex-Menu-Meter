@@ -52,14 +52,16 @@
     ],
     officialSuffixAntigravity: [' · 官方', ' · Official', ' · 公式'],
     officialTipAntigravity: [
-      '来自本机 Antigravity 的官方额度；Antigravity 开着时才能读到',
-      'Official quota from the Antigravity app on this Mac; readable while Antigravity is open',
-      'この Mac の Antigravity から取得した公式の使用枠（Antigravity の起動中のみ取得可能）'
+      '来自本机 Antigravity 的官方额度；未打开 Antigravity 时自动使用本机登录凭据后台读取',
+      'Official quota from Antigravity on this Mac; reads in the background using local sign-in credentials when Antigravity is closed',
+      'この Mac の Antigravity から取得した公式の使用枠（未起動時もローカル資格情報でバックグラウンド取得）'
     ],
     noUsageData: ['暂无用量数据', 'No usage data yet', '使用量データがありません'],
     windowUnavailable: ['窗口数据不可用', 'Window data unavailable', 'ウィンドウデータなし'],
     label5h: ['5 小时', '5h', '5時間'],
     labelWeek: ['一周', 'Weekly', '週間'],
+    providerPrimary: ['全部', 'All', 'すべて'],
+    switchQuotaGroupTip: ['点击切换到 {next}', 'Click to switch to {next}', 'クリックして {next} に切替'],
     remainingTitle: ['{label} 剩余', '{label} left', '{label} 残量'],
     remainingWord: ['剩余', 'left', '残量'],
     inactiveFooter: ['使用后开始计时', 'Timer starts after first use', '使用開始後にカウント'],

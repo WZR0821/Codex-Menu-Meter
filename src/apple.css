@@ -245,9 +245,12 @@ body.apple-theme.light-theme .panel[data-provider] .quota-card {
 }
 body.apple-theme.light-theme .panel[data-provider] .quota-card-week { --quota-accent: var(--a-blue); --quota-ink: var(--a-blue-text); background: var(--a-card); }
 body.apple-theme.light-theme .panel[data-provider] .quota-card-extra { --quota-accent: var(--accent); --quota-ink: var(--accent-text); }
+/* 切换到专项/次分组（GPT/Claude、Fable）时与额度曲线同色；告急时仍由 .critical 接管为红。 */
+body.apple-theme.light-theme .panel[data-provider] .quota-card.quota-tone-scoped { --quota-accent: var(--a-series-scoped); --quota-ink: var(--a-series-scoped-text); }
+body.apple-theme.light-theme .panel[data-provider] .quota-card.quota-tone-scoped-five { --quota-accent: var(--a-series-scoped-five); --quota-ink: var(--a-series-scoped-five); }
 body.apple-theme.light-theme .panel[data-provider] .quota-card.critical { --quota-accent: var(--a-red); --quota-ink: var(--a-red-text); background: var(--a-card); }
 body.apple-theme.light-theme .quota-card-top .quota-window-title { font-size: 12px; font-weight: 500; color: var(--a-label-2); }
-/* Antigravity 的分组名（2.1.0）：右上角一个浅底小标签，放不下时省略号截断 */
+/* 右上角分组标签 / 切换胶囊：Antigravity（Antigravity ↔ GPT/Claude）与 Claude（Claude ↔ Fable）统一用同一套控件。 */
 body.apple-theme.light-theme .quota-card-top .quota-group-tag {
   justify-self: end;
   max-width: 100%;
@@ -255,9 +258,52 @@ body.apple-theme.light-theme .quota-card-top .quota-group-tag {
   border-radius: 999px;
   background: var(--a-fill);
   color: var(--a-label-2);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 500;
   line-height: 17px;
+  white-space: nowrap;
+}
+body.apple-theme.light-theme .quota-card-top .quota-group-toggle {
+  appearance: none;
+  border: 0;
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, transform 120ms ease;
+}
+body.apple-theme.light-theme .quota-card-top .quota-group-toggle:hover {
+  background: rgba(118, 118, 128, 0.2);
+  color: var(--a-label);
+}
+body.apple-theme.light-theme .quota-card-top .quota-group-toggle:active {
+  transform: scale(0.96);
+}
+body.apple-theme.light-theme .quota-card-top .quota-group-toggle:focus-visible {
+  outline: 2px solid var(--a-blue);
+  outline-offset: 1px;
+}
+body.apple-theme.light-theme .quota-card-top .quota-group-toggle .quota-toggle-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: inherit;
+}
+body.apple-theme.light-theme .quota-card-top .quota-toggle-icon {
+  flex: none;
+  opacity: 0.72;
+}
+body.apple-theme.light-theme .quota-card-top .quota-toggle-alert {
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--a-red);
 }
 body.apple-theme.light-theme .quota-card > .quota-remaining-value {
   margin: 3px 0 0;
@@ -897,6 +943,7 @@ body.apple-theme .hours-bar { display: block; min-height: 0; background: rgba(va
 body.apple-theme .hours-bar.is-peak { background: var(--accent); }
 body.apple-theme .hours-windows-track { position: relative; height: 4px; margin-top: 4px; border-radius: 2px; background: var(--a-fill); }
 body.apple-theme .hours-window { position: absolute; top: 0; bottom: 0; border-radius: 2px; background: var(--a-label-3); box-shadow: 0 0 0 1px var(--a-card); }
+body.apple-theme .hours-window.is-alt { background: var(--a-series-scoped-five); }
 body.apple-theme .hours-axis { position: relative; height: 12px; margin-top: 2px; font-size: 10px; line-height: 12px; color: var(--a-label-3); font-variant-numeric: tabular-nums; }
 body.apple-theme .hours-axis > span { position: absolute; top: 0; transform: translateX(-50%); }
 body.apple-theme .hours-axis > span:nth-child(1) { left: 0; transform: none; }
@@ -921,6 +968,7 @@ body.apple-theme .hours-windows {
 body.apple-theme {
   --a-series-scoped: #c13f8f;
   --a-series-scoped-text: #a52f74;
+  --a-series-scoped-five: #d97706;
   --a-status-warning: #c98a00;
   --a-status-serious: #e8590c;
 }
@@ -939,7 +987,23 @@ body.apple-theme .trend-legend-items {
   min-width: 0;
   overflow: hidden;
 }
+/* Antigravity 付费档有四条额度曲线（Gemini 与 Claude/GPT 各两条），允许图例自然换行以免截断。 */
+body.apple-theme.light-theme .panel[data-provider="antigravity"] .trend-legend {
+  align-items: flex-start;
+  gap: 6px;
+}
+body.apple-theme .panel[data-provider="antigravity"] .trend-legend-items {
+  flex-wrap: wrap;
+  gap: 2px 7px;
+  overflow: visible;
+  padding-top: 2px;
+}
+body.apple-theme .panel[data-provider="antigravity"] .trend-legend-item {
+  gap: 4px;
+  white-space: nowrap;
+}
 body.apple-theme.light-theme .trend-dot-scoped { background: var(--a-series-scoped); box-shadow: none; }
+body.apple-theme.light-theme .trend-dot-scoped-five { background: var(--a-series-scoped-five); box-shadow: none; }
 body.apple-theme .trend-legend-pace { color: var(--a-label-2); }
 body.apple-theme .trend-dash {
   display: inline-block;
@@ -984,6 +1048,7 @@ body.apple-theme.light-theme .trend-series {
   stroke-dasharray: none;
 }
 body.apple-theme.light-theme .trend-scoped { stroke: var(--a-series-scoped); }
+body.apple-theme.light-theme .trend-scoped-five { stroke: var(--a-series-scoped-five); }
 body.apple-theme.light-theme .trend-grid { stroke-dasharray: none; }
 body.apple-theme .trend-pace {
   fill: none;
@@ -995,11 +1060,13 @@ body.apple-theme .trend-pace {
 body.apple-theme .trend-pace-five { stroke: var(--accent); }
 body.apple-theme .trend-pace-week { stroke: var(--a-blue); }
 body.apple-theme .trend-pace-scoped { stroke: var(--a-series-scoped); }
+body.apple-theme .trend-pace-scoped-five { stroke: var(--a-series-scoped-five); }
 body.apple-theme .trend-crosshair { stroke: var(--a-label-3); stroke-width: 1; }
 body.apple-theme .trend-hover-dot { stroke: var(--a-card); stroke-width: 2; }
 body.apple-theme .trend-hover-five { fill: var(--accent); }
 body.apple-theme .trend-hover-week { fill: var(--a-blue); }
 body.apple-theme .trend-hover-scoped { fill: var(--a-series-scoped); }
+body.apple-theme .trend-hover-scoped-five { fill: var(--a-series-scoped-five); }
 body.apple-theme .trend-hit { fill: transparent; pointer-events: all; }
 body.apple-theme.light-theme .trend-lines { flex-direction: column; flex-wrap: nowrap; gap: 2px; }
 body.apple-theme.light-theme .trend-line { overflow: hidden; text-overflow: ellipsis; }
@@ -1129,6 +1196,7 @@ html[data-appearance="dark"] body.apple-theme {
   --a-red-text: #ff6961;
   --a-series-scoped: #c84bd0;
   --a-series-scoped-text: #e07ae6;
+  --a-series-scoped-five: #f59e0b;
   --a-status-warning: #e0a500;
   --a-status-serious: #ff7a2e;
   --accent: var(--a-green);

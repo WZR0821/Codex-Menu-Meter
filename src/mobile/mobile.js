@@ -124,6 +124,8 @@ const TEXT = {
     remaining: '{label} 剩余',
     label5h: '5 小时',
     labelWeek: '一周',
+    providerPrimary: '全部',
+    switchQuotaGroupTip: '点击切换到 {next}',
     noReset: '暂无重置时间',
     today: '今日 Token',
     total: '近 30 天',
@@ -324,6 +326,8 @@ const TEXT = {
     remaining: '{label} left',
     label5h: '5 hours',
     labelWeek: 'One week',
+    providerPrimary: 'All',
+    switchQuotaGroupTip: 'Tap to switch to {next}',
     noReset: 'No reset time',
     today: 'Today',
     total: 'Last 30 days',
@@ -523,6 +527,8 @@ const TEXT = {
     remaining: '{label} 残量',
     label5h: '5 時間',
     labelWeek: '1 週間',
+    providerPrimary: 'すべて',
+    switchQuotaGroupTip: 'タップして {next} に切替',
     noReset: 'リセット時刻なし',
     today: '今日の Token',
     total: '直近 30 日',
@@ -1173,6 +1179,103 @@ function formatPlanType(value) {
 
 const MAIN_PROVIDERS = ['codex', 'claude', 'antigravity'];
 
+const MOBILE_QUOTA_MODE_KEY = 'cmm.mobile.quotaCardMode';
+const mobileQuotaMode = (() => {
+  try {
+    const raw = JSON.parse(window.localStorage.getItem(MOBILE_QUOTA_MODE_KEY) || '{}');
+    return raw && typeof raw === 'object' ? raw : {};
+  } catch {
+    return {};
+  }
+})();
+const MOBILE_SWITCH_ICON = '<svg class="quota-toggle-icon" viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.2h7M7.4 2.2l2.1 2-2.1 2M9.5 7.8h-7M4.6 5.8l-2.1 2 2.1 2"/></svg>';
+
+function displayGroupName(raw, currentProvider = provider) {
+  const text = String(raw || '').trim();
+  if (currentProvider === 'antigravity') {
+    if (/^gemini$/i.test(text)) return 'Antigravity';
+    if (/claude/i.test(text) && /gpt/i.test(text)) return 'GPT/Claude';
+  }
+  return text;
+}
+
+function mobileQuotaModeKey(currentProvider, kind) {
+  return currentProvider === 'antigravity' ? 'antigravity' : `${currentProvider}:${kind}`;
+}
+
+function buildMobileQuotaOptions(usage, currentProvider, kind, activityWindows) {
+  const isFive = kind === 'five';
+  const baseWindow = isFive ? usage?.primaryWindow : usage?.secondaryWindow;
+  if (!baseWindow) return [];
+  const scopedList = (usage?.extraWindows || []).filter((item) => item && scopedWindowName(item));
+  const matchingExtras = scopedList.filter((item) => (
+    isFive
+      ? item.fold === 'five'
+      : item.fold === 'week' || (!item.fold && currentProvider !== 'antigravity')
+  ));
+  const mainLabel = currentProvider === 'antigravity'
+    ? displayGroupName(baseWindow.group, currentProvider)
+    : matchingExtras.length
+      ? (currentProvider === 'claude' ? 'Claude' : T('providerPrimary'))
+      : displayGroupName(baseWindow.group, currentProvider);
+  const options = [{
+    id: 'main',
+    group: String(baseWindow.group || '').trim() || 'main',
+    label: mainLabel,
+    window: baseWindow,
+    paceKey: isFive ? 'five' : 'week',
+    activityWindow: isFive ? activityWindows.fiveHour : activityWindows.week,
+    tone: ''
+  }];
+  for (const extra of matchingExtras) {
+    const name = String(extra.name || '').trim();
+    options.push({
+      id: `extra:${name}`,
+      group: String(extra.group || '').trim() || name,
+      label: displayGroupName(extra.group || scopedWindowName(extra), currentProvider),
+      window: extra,
+      paceKey: `extra:${name}`,
+      // 和桌面一样：只用这个专项限额自己那份本机用量，没有就不显示。
+      activityWindow: activityWindows.extras?.[name] || null,
+      tone: isFive ? 'scoped-five' : 'scoped'
+    });
+  }
+  return options;
+}
+
+function resolveMobileQuotaOption(options, currentProvider, kind) {
+  if (!options.length) return { option: null, index: 0 };
+  if (options.length === 1) return { option: options[0], index: 0 };
+  const saved = mobileQuotaMode[mobileQuotaModeKey(currentProvider, kind)];
+  let found = -1;
+  if (currentProvider === 'antigravity') {
+    if (saved === 'secondary') found = 1;
+    else if (saved && saved !== 'primary') found = options.findIndex((item) => item.group === saved);
+  } else {
+    found = options.findIndex((item) => item.id === saved);
+  }
+  const index = found >= 0 && found < options.length ? found : 0;
+  return { option: options[index], index };
+}
+
+els.quotaGrid?.addEventListener('click', (event) => {
+  const toggle = event.target.closest('[data-quota-toggle]');
+  if (!toggle || !els.quotaGrid.contains(toggle)) return;
+  event.preventDefault();
+  const providerData = currentState?.providers?.[provider];
+  const usage = providerData?.usage?.data;
+  if (!usage) return;
+  const kind = toggle.dataset.quotaKind;
+  const options = buildMobileQuotaOptions(usage, provider, kind, providerData.activity?.data?.windows || {});
+  if (options.length < 2) return;
+  const { index } = resolveMobileQuotaOption(options, provider, kind);
+  const next = options[(index + 1) % options.length];
+  mobileQuotaMode[mobileQuotaModeKey(provider, kind)] = provider === 'antigravity' ? next.group : next.id;
+  try { window.localStorage.setItem(MOBILE_QUOTA_MODE_KEY, JSON.stringify(mobileQuotaMode)); } catch {}
+  renderUsage(providerData.usage, providerData.activity);
+  els.quotaGrid.querySelector(`[data-quota-toggle][data-quota-kind="${kind}"]`)?.focus({ preventScroll: true });
+});
+
 function renderUsage(usageSlice, activitySlice) {
   // 获取失败或超过 staleAfterMs 没刷新：标题右侧改成橙色的「数据截至 hh:mm」，卡片照常显示上次的数。
   const stale = Boolean(usageSlice?.data && usageSlice.fetchedAt)
@@ -1189,31 +1292,45 @@ function renderUsage(usageSlice, activitySlice) {
   const activityWindows = activitySlice?.data?.windows || {};
   const isExtra = !MAIN_PROVIDERS.includes(provider);
   const cards = [];
-  // GPT / Claude 的专项周限额（例如 Fable）只有一项时并进「一周」卡（1.1.0 起，和桌面同一条规则）：
-  // 大数字右侧放名称和剩余，进度条下面多一道细条，它的重置时间放进这张卡的明细里。
-  const scopedWindows = isExtra ? [] : (usage.extraWindows || []);
-  const { five: foldedFiveWindow, week: foldedScopedWindow } = foldedScopedWindows(scopedWindows, usage);
+  const handledExtras = new Set();
+  let attributionWindow = usage.secondaryWindow;
+  let attributionActivity = activityWindows.week;
+
   if (usage.fiveHourUnlimited) {
     cards.push(unlimitedTemplate(T('label5h'), activityWindows.fiveHour));
   } else if (usage.primaryWindow) {
-    cards.push(quotaTemplate(usage.primaryWindow, T('label5h'), {
+    const fiveOptions = isExtra ? [] : buildMobileQuotaOptions(usage, provider, 'five', activityWindows);
+    fiveOptions.forEach((opt) => { if (opt.id !== 'main') handledExtras.add(opt.window); });
+    const { option: activeFive, index: fiveIdx } = resolveMobileQuotaOption(fiveOptions, provider, 'five');
+    cards.push(quotaTemplate(activeFive?.window || usage.primaryWindow, T('label5h'), {
       kind: 'five',
-      activityWindow: activityWindows.fiveHour,
+      activityWindow: activeFive ? activeFive.activityWindow : activityWindows.fiveHour,
       detailKey: 'fiveHour',
-      scopedWindow: foldedFiveWindow
+      paceKey: activeFive?.paceKey || 'five',
+      cardOptions: fiveOptions,
+      activeOptionIndex: fiveIdx,
+      cardTone: activeFive?.tone || ''
     }));
   }
   if (usage.secondaryWindow) {
-    cards.push(quotaTemplate(usage.secondaryWindow, T('labelWeek'), {
+    const weekOptions = isExtra ? [] : buildMobileQuotaOptions(usage, provider, 'week', activityWindows);
+    weekOptions.forEach((opt) => { if (opt.id !== 'main') handledExtras.add(opt.window); });
+    const { option: activeWeek, index: weekIdx } = resolveMobileQuotaOption(weekOptions, provider, 'week');
+    if (activeWeek) {
+      attributionWindow = activeWeek.window;
+      attributionActivity = activeWeek.activityWindow;
+    }
+    cards.push(quotaTemplate(activeWeek?.window || usage.secondaryWindow, T('labelWeek'), {
       kind: 'week',
-      activityWindow: activityWindows.week,
+      activityWindow: activeWeek ? activeWeek.activityWindow : activityWindows.week,
       detailKey: 'week',
-      scopedWindow: foldedScopedWindow
+      paceKey: activeWeek?.paceKey || 'week',
+      cardOptions: weekOptions,
+      activeOptionIndex: weekIdx,
+      cardTone: activeWeek?.tone || ''
     }));
   }
-  // 附加平台的额外窗口本身就是主要信息，保持整张卡。GPT / Claude 的专项周限额（例如 Fable）
-  // 是补充信息：只有一项时已并进「一周」卡；不止一项（或没有「一周」卡）时才在两张卡下面单列，
-  // 多于一项两两并排、只留名称和百分比，免得把 Token 活动挤出一屏。
+
   const extraWindows = usage.extraWindows || [];
   const compact = !isExtra && extraWindows.length > 1;
   const slimRows = [];
@@ -1221,8 +1338,7 @@ function renderUsage(usageSlice, activitySlice) {
     const name = scopedWindowName(windowValue);
     if (isExtra) {
       cards.push(quotaTemplate(windowValue, name || T('labelWeek'), { kind: 'extra', detailKey: `extra-${index}` }));
-    } else if (windowValue !== foldedScopedWindow && windowValue !== foldedFiveWindow) {
-      // 「一周 · 」前缀单独包一层：窄屏上先省掉它，把位置让给重置倒计时。
+    } else if (!handledExtras.has(windowValue)) {
       const prefix = windowValue.fold === 'five' ? T('label5h') : T('labelWeek');
       slimRows.push(quotaSlimRowTemplate(windowValue, name || T('labelWeek'), name && !compact ? prefix : ''));
     }
@@ -1230,31 +1346,20 @@ function renderUsage(usageSlice, activitySlice) {
   // 额度去向（2.0.0）：一整块接在额度卡下面，跟着标题行的「使用明细」按钮一起展开（渲染在 cards.js，和桌面同一份）。
   const attribution = isExtra
     ? ''
-    : CARDS.attributionHtml(CARDS.attributionModel(usage.secondaryWindow, activityWindows.week), { lang });
+    : CARDS.attributionHtml(CARDS.attributionModel(attributionWindow, attributionActivity), { lang });
   const markup = cards.length || slimRows.length
     ? `${cards.join('')}${slimRows.length ? `<div class="quota-slim-rows${compact ? ' compact' : ''}">${slimRows.join('')}</div>` : ''}${attribution}`
     : '';
   updateHtml(els.quotaGrid, markup || empty(usageSlice?.error));
 }
 
-// 专项限额的显示名、并进哪张卡、卡片标题后的分组名：规则和桌面 renderer.js 同名函数一致（2.1.0）。
+// 专项限额的显示名、卡片标题后的分组名：规则和桌面 renderer.js 同名函数一致。
 function scopedWindowName(windowValue) {
   return String(windowValue?.label || windowValue?.name || '').trim();
 }
 
-function foldedScopedWindows(scopedWindows, usage) {
-  const named = scopedWindows.filter((item) => scopedWindowName(item));
-  const week = named.find((item) => item.fold === 'week')
-    || (named.length === 1 && scopedWindows.length === 1 && !named[0].fold ? named[0] : null);
-  const five = named.find((item) => item.fold === 'five') || null;
-  return {
-    five: five && usage.primaryWindow && !usage.fiveHourUnlimited ? five : null,
-    week: week && usage.secondaryWindow ? week : null
-  };
-}
-
 function cardLabel(base, windowValue) {
-  const group = String(windowValue?.group || '').trim();
+  const group = displayGroupName(windowValue?.group, provider);
   return group ? `${base} · ${group}` : base;
 }
 
@@ -1267,58 +1372,55 @@ function quotaFooter(windowValue) {
   return T(windowValue.inactive ? 'inactiveFooter' : 'noReset');
 }
 
-function quotaTemplate(windowValue, label, { kind = 'five', activityWindow = null, detailKey = null, scopedWindow = null } = {}) {
+function quotaTemplate(windowValue, label, {
+  kind = 'five',
+  activityWindow = null,
+  detailKey = null,
+  paceKey = null,
+  cardOptions = [],
+  activeOptionIndex = 0,
+  cardTone = ''
+} = {}) {
   const remaining = remainingPercentOf(windowValue);
   const critical = !windowValue.inactive && remaining <= 10;
-  const pace = windowPace(windowValue, kind === 'five' ? 'five' : kind === 'week' ? 'week' : extraPaceKey(windowValue));
+  const resolvedPaceKey = paceKey || (kind === 'five' ? 'five' : kind === 'week' ? 'week' : extraPaceKey(windowValue));
+  const pace = windowValue.inactive ? null : windowPace(windowValue, resolvedPaceKey);
   const serious = !critical && pace?.tier === 'serious';
-  // Antigravity 的分组名放右上角（和桌面一致），标题仍是「5 小时 剩余」。
-  const group = String(windowValue.group || '').trim();
-  const groupTag = group ? `<span class="quota-group-tag">${escapeHtml(group)}</span>` : '';
-  // 有分组标签时「剩余」二字单独包一层，窄屏上省掉它给标签让位（读屏仍读完整标题）。
+  const toneClass = !critical && cardTone ? ` quota-tone-${cardTone}` : '';
+
+  let group = '';
+  let groupTag = '';
+  if (cardOptions.length > 1) {
+    const active = cardOptions[activeOptionIndex] || cardOptions[0];
+    group = active.label;
+    const hiddenCritical = cardOptions.some((opt, idx) => (
+      idx !== activeOptionIndex
+      && !opt.window?.inactive
+      && Number.isFinite(Number(opt.window?.remainingPercent))
+      && Number(opt.window.remainingPercent) <= 10
+    ));
+    const next = cardOptions[(activeOptionIndex + 1) % cardOptions.length];
+    const tip = T('switchQuotaGroupTip', { next: next.label });
+    groupTag = `<button type="button" class="quota-group-tag quota-group-toggle" data-quota-toggle="1" data-quota-kind="${escapeHtml(kind)}" title="${escapeHtml(tip)}" aria-label="${escapeHtml(`${active.label} · ${tip}`)}">${hiddenCritical ? '<i class="quota-toggle-alert" aria-hidden="true"></i>' : ''}<span class="quota-toggle-label">${escapeHtml(active.label)}</span>${MOBILE_SWITCH_ICON}</button>`;
+  } else {
+    group = displayGroupName(windowValue.group, provider);
+    if (group) groupTag = `<span class="quota-group-tag">${escapeHtml(group)}</span>`;
+  }
+
   const fullTitle = T('remaining', { label });
   const titleRest = fullTitle.startsWith(label) ? fullTitle.slice(label.length) : '';
   const titleHtml = group && titleRest
     ? `<span class="quota-top-label" aria-label="${escapeHtml(fullTitle)}">${escapeHtml(label)}<span class="quota-top-rest">${escapeHtml(titleRest)}</span></span>`
     : `<span class="quota-top-label">${escapeHtml(fullTitle)}</span>`;
   return `
-    <article class="quota-card quota-card-${kind}${critical ? ' critical' : ''}${serious ? ' pace-serious' : ''}${scopedWindow ? ' has-scoped' : ''}" style="--quota:${remaining}%">
+    <article class="quota-card quota-card-${kind}${critical ? ' critical' : ''}${serious ? ' pace-serious' : ''}${toneClass}" style="--quota:${remaining}%">
       <div class="quota-top${group ? ' has-group' : ''}">${titleHtml}${groupTag}</div>
-      <div class="quota-value-row"><strong class="quota-value">${remaining}%</strong>${critical ? '' : paceFlagHtml(pace)}${scopedWindow ? quotaScopedStatHtml(scopedWindow) : ''}</div>
-      <div class="quota-progress" aria-hidden="true"><i></i>${paceTickHtml(pace)}${scopedWindow ? quotaScopedLaneHtml(scopedWindow) : ''}</div>
+      <div class="quota-value-row"><strong class="quota-value">${remaining}%</strong>${critical ? '' : paceFlagHtml(pace)}</div>
+      <div class="quota-progress" aria-hidden="true"><i></i>${paceTickHtml(pace)}</div>
       <small>${escapeHtml(quotaFooter(windowValue))}</small>
-      ${quotaActivityTemplate(detailKey, activityWindow, windowValue, scopedWindow)}
+      ${quotaActivityTemplate(detailKey, activityWindow, windowValue, null)}
     </article>
   `;
-}
-
-// 「一周」卡里的专项限额（1.1.0，和桌面同样子）：大数字右侧上面名称、下面剩余百分比，
-// 进度条下面多一道细条，都用曲线里同一种颜色；节奏偏快时名称前加一个 ▲，颜色只落在图标上。
-function scopedWindowState(windowValue) {
-  const remaining = remainingPercentOf(windowValue);
-  const critical = !windowValue.inactive && remaining <= 10;
-  const pace = windowPace(windowValue, extraPaceKey(windowValue));
-  return { remaining, critical, pace, serious: !critical && pace?.tier === 'serious' };
-}
-
-function quotaScopedStatHtml(windowValue) {
-  const { remaining, critical, pace } = scopedWindowState(windowValue);
-  const name = scopedWindowName(windowValue);
-  const ahead = !critical && ['warning', 'serious'].includes(pace?.tier);
-  const icon = ahead ? `<i class="pace-icon tier-${pace.tier}" aria-hidden="true">▲</i>` : '';
-  const label = `${T('remaining', { label: name })} ${remaining}%${ahead ? ` · ${T('paceAheadShort')}` : ''}`;
-  // 窄屏放不下长名字（Antigravity 的「Claude/GPT」）时换成短名，再放不下就省略号截断，不再顶出卡片（2.1.0）。
-  const short = String(windowValue.shortLabel || '').trim();
-  const nameHtml = short && short !== name
-    ? `<span class="name-full">${escapeHtml(name)}</span><span class="name-short">${escapeHtml(short)}</span>`
-    : escapeHtml(name);
-  return `<span class="quota-scoped-stat${critical ? ' critical' : ''}" role="img" aria-label="${escapeHtml(label)}"><span class="quota-scoped-name">${icon}${nameHtml}</span><b>${remaining}%</b></span>`;
-}
-
-// 进度条下面那一道：和上面的一周共用一个圆角外框；匀速刻度只画在上面那道。
-function quotaScopedLaneHtml(windowValue) {
-  const { remaining, critical, serious } = scopedWindowState(windowValue);
-  return `<span class="quota-scoped-lane${critical ? ' critical' : ''}${serious ? ' pace-serious' : ''}" style="--scoped:${remaining}%"><span class="quota-scoped-fill"></span></span>`;
 }
 
 function unlimitedTemplate(label, activityWindow = null) {
@@ -1378,6 +1480,13 @@ function paceFlagHtml(pace) {
 }
 
 function paceWindowName(entry) {
+  if (provider === 'antigravity') {
+    if (entry.key === 'five') return cardLabel(T('windowName5h'), entry.window);
+    if (entry.key === 'week') return cardLabel(T('windowNameWeek'), entry.window);
+    const group = displayGroupName(scopedWindowName(entry.window) || entry.name || '', provider);
+    if (entry.window?.fold === 'five') return group ? `${T('windowName5h')} · ${group}` : T('windowName5h');
+    if (entry.window?.fold === 'week') return group ? `${T('windowNameWeek')} · ${group}` : T('windowNameWeek');
+  }
   if (entry.key === 'five') return T('windowName5h');
   if (entry.key === 'week') return T('windowNameWeek');
   return T('windowNameScoped', { name: entry.name || '' });
@@ -1465,11 +1574,49 @@ function miniTrendY(value) {
 
 function miniTrendSeries(usage, points) {
   const series = [];
+  if (provider === 'antigravity') {
+    const hasGroups = Boolean(usage.primaryWindow?.group || usage.secondaryWindow?.group || (usage.extraWindows || []).length);
+    if (!usage.fiveHourUnlimited && usage.primaryWindow) {
+      const group = displayGroupName(usage.primaryWindow.group, provider);
+      series.push({
+        key: 'five',
+        cls: 'five',
+        label: hasGroups && group ? `5h · ${group}` : T('label5h'),
+        read: (point) => point.five
+      });
+    }
+    if (usage.secondaryWindow) {
+      const group = displayGroupName(usage.secondaryWindow.group, provider);
+      series.push({
+        key: 'week',
+        cls: 'week',
+        label: hasGroups && group ? `7d · ${group}` : T('labelWeek'),
+        read: (point) => point.week
+      });
+    }
+    const extras = (usage.extraWindows || [])
+      .filter((item) => item && !item.inactive && String(item.name || '').trim())
+      .slice()
+      .sort((a, b) => (a.fold === 'five' ? 0 : 1) - (b.fold === 'five' ? 0 : 1));
+    for (const item of extras) {
+      const name = String(item.name).trim();
+      const isFive = item.fold === 'five';
+      const period = isFive ? '5h' : item.fold === 'week' ? '7d' : '';
+      const group = displayGroupName(scopedWindowName(item), provider);
+      series.push({
+        key: `extra:${name}`,
+        cls: isFive ? 'scoped-five' : 'scoped',
+        label: period && group ? `${period} · ${group}` : group,
+        read: (point) => point.ex?.[name]
+      });
+    }
+    return series.filter((item) => points.some((point) => finiteOrNull(item.read(point)) !== null));
+  }
   if (!usage.fiveHourUnlimited && usage.primaryWindow) series.push({ key: 'five', cls: 'five', label: cardLabel(T('label5h'), usage.primaryWindow), read: (point) => point.five });
   if (usage.secondaryWindow) series.push({ key: 'week', cls: 'week', label: cardLabel(T('labelWeek'), usage.secondaryWindow), read: (point) => point.week });
   // 专项周限额只画一条：两条同色的线分不清，第二条以后只看卡片。
   const scoped = (usage.extraWindows || []).find((item) => item && !item.inactive && String(item.name || '').trim());
-  if ((provider === 'claude' || provider === 'antigravity') && scoped) {
+  if (provider === 'claude' && scoped) {
     const name = String(scoped.name).trim();
     series.push({ key: `extra:${name}`, cls: 'scoped', label: scopedWindowName(scoped), read: (point) => point.ex?.[name] });
   }

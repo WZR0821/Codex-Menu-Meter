@@ -8,6 +8,10 @@ const {
   normalizeAntigravityUsage,
   normalizeHub,
   findLanguageServer,
+  findLanguageServers,
+  parseKeyringCredentials,
+  clearAntigravityCloudTokenCache,
+  refreshAntigravityOAuth,
   readAntigravityUsage,
   parseGeneration,
   entriesFromRows,
@@ -188,4 +192,152 @@ test('Gemini model ids get a readable name', () => {
   assert.equal(formatModelName('gemini-4-hydrogen'), 'Gemini 4 Hydrogen');
   assert.equal(formatModelName('gemini-3.8-flash'), 'Gemini 3.8 Flash');
   assert.equal(formatModelName('claude-opus-5-5'), 'Opus 5.5');
+  assert.equal(formatModelName('claude-opus-5-5-high'), 'Opus 5.5');
+  assert.equal(formatModelName('gpt-oss-120b'), 'GPT-OSS 120B');
+});
+
+test('multi-hub fallback: tries the next live hub when the newest one fails', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'cmm-ag-multi-'));
+  try {
+    await fs.mkdir(path.join(root, 'daemon'));
+    const older = path.join(root, 'daemon', 'hub_1.json');
+    const newer = path.join(root, 'daemon', 'hub_2.json');
+    await fs.writeFile(older, JSON.stringify({ pid: 101, httpPort: 1001, csrfToken: 'good' }));
+    await fs.writeFile(newer, JSON.stringify({ pid: 102, httpPort: 1002, csrfToken: 'stale' }));
+    const oldTime = new Date(Date.now() - 10_000);
+    await fs.utimes(older, oldTime, oldTime);
+
+    const hubs = await findLanguageServers({ root, isAlive: () => true });
+    assert.equal(hubs.length, 2);
+    assert.equal(hubs[0].csrfToken, 'stale');
+
+    const tried = [];
+    const usage = await readAntigravityUsage({
+      root,
+      isAlive: () => true,
+      call: async (hub, method) => {
+        if (method === 'RetrieveUserQuotaSummary') tried.push(hub.csrfToken);
+        if (hub.csrfToken === 'stale') throw Object.assign(new Error('refused'), { code: 'antigravity-not-running' });
+        return method === 'RetrieveUserQuotaSummary' ? FREE_SUMMARY : STATUS;
+      }
+    });
+    assert.deepEqual(tried, ['stale', 'good']);
+    assert.equal(usage.secondaryWindow.remainingPercent, 70);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test('cloud fallback: reads Antigravity quota via OAuth keyring credentials when app is closed', async () => {
+  clearAntigravityCloudTokenCache();
+  const payload = Buffer.from(JSON.stringify({
+    token: {
+      access_token: 'old-access',
+      refresh_token: 'r-token',
+      expiry: '2020-01-01T00:00:00Z'
+    }
+  }), 'utf8').toString('base64');
+  const parsed = parseKeyringCredentials(`go-keyring-base64:${payload}`);
+  assert.equal(parsed.accessToken, 'old-access');
+  assert.equal(parsed.refreshToken, 'r-token');
+  assert.equal(parseKeyringCredentials('not-json'), null);
+
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'cmm-ag-cloud-'));
+  try {
+    let refreshCount = 0;
+    const calledPaths = [];
+    const usage = await readAntigravityUsage({
+      root,
+      isAlive: () => false,
+      readCredentials: async () => parsed,
+      refreshOAuth: async (rt) => {
+        refreshCount += 1;
+        assert.equal(rt, 'r-token');
+        return { accessToken: 'fresh-access', refreshToken: rt, expiresAt: Date.now() + 3600_000 };
+      },
+      callCloud: async (token, endpoint) => {
+        assert.equal(token, 'fresh-access');
+        calledPaths.push(endpoint);
+        if (endpoint.includes('retrieveUserQuotaSummary')) return { groups: FREE_SUMMARY.response.groups };
+        return { currentTier: { name: 'Antigravity' }, paidTier: { name: 'Google AI Pro' } };
+      }
+    });
+    assert.equal(refreshCount, 1);
+    assert.deepEqual(calledPaths, ['/v1internal:retrieveUserQuotaSummary', '/v1internal:loadCodeAssist']);
+    assert.equal(usage.planType, 'Google AI Pro');
+    assert.equal(usage.secondaryWindow.remainingPercent, 70);
+  } finally {
+    clearAntigravityCloudTokenCache();
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test('cloud fallback: retries once with refreshed OAuth token on 401', async () => {
+  clearAntigravityCloudTokenCache();
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'cmm-ag-401-'));
+  try {
+    let attempts = 0;
+    const usage = await readAntigravityUsage({
+      root,
+      isAlive: () => false,
+      readCredentials: async () => ({
+        accessToken: 'revoked-access',
+        refreshToken: 'r2',
+        expiresAt: Date.now() + 3600_000
+      }),
+      refreshOAuth: async () => ({ accessToken: 'new-access', refreshToken: 'r2', expiresAt: Date.now() + 3600_000 }),
+      callCloud: async (token, endpoint) => {
+        if (endpoint.includes('retrieveUserQuotaSummary')) {
+          attempts += 1;
+          if (token === 'revoked-access') {
+            const err = new Error('HTTP 401');
+            err.status = 401;
+            throw err;
+          }
+          return { groups: FREE_SUMMARY.response.groups };
+        }
+        return { currentTier: { name: 'Antigravity Starter Quota' } };
+      }
+    });
+    assert.equal(attempts, 2);
+    assert.equal(usage.planType, 'Starter');
+  } finally {
+    clearAntigravityCloudTokenCache();
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test('OAuth refresh tries the client pairs found in the app until one works, then remembers it', async () => {
+  const pairs = [{ id: 'a.apps.googleusercontent.com', secret: 'GOCSPX-a' }, { id: 'b.apps.googleusercontent.com', secret: 'GOCSPX-b' }];
+  const tried = [];
+  const post = async (host, requestPath, headers, form) => {
+    const clientId = new URLSearchParams(form).get('client_id');
+    tried.push(clientId);
+    if (clientId.startsWith('a.')) throw Object.assign(new Error('HTTP 401'), { status: 401 });
+    return { access_token: 'fresh', expires_in: 3600 };
+  };
+  const first = await refreshAntigravityOAuth('rt-1', { findClients: async () => pairs, post });
+  assert.equal(first.accessToken, 'fresh');
+  assert.deepEqual(tried, ['a.apps.googleusercontent.com', 'b.apps.googleusercontent.com']);
+  // 记住了能用的那对：下次只试它
+  tried.length = 0;
+  await refreshAntigravityOAuth('rt-1', { findClients: async () => pairs, post });
+  assert.deepEqual(tried, ['b.apps.googleusercontent.com']);
+  // 网络错误直接报出来，不当成令牌失效
+  await assert.rejects(
+    refreshAntigravityOAuth('rt-1', { findClients: async () => pairs, post: async () => { throw Object.assign(new Error('timeout'), { name: 'AbortError' }); } }),
+    /timeout/
+  );
+  // 找不到客户端：按「没在运行」报
+  await assert.rejects(refreshAntigravityOAuth('rt-2', { findClients: async () => [], post }), (error) => error.code === 'antigravity-not-running');
+});
+
+test('OAuth refresh backs off after every client pair is rejected for the same token', async () => {
+  const pairs = [{ id: 'c.apps.googleusercontent.com', secret: 'GOCSPX-c' }];
+  let calls = 0;
+  const post = async () => { calls += 1; throw Object.assign(new Error('HTTP 400'), { status: 400 }); };
+  const now = Date.now();
+  await assert.rejects(refreshAntigravityOAuth('revoked', { findClients: async () => pairs, post, now }), (error) => error.status === 401);
+  await assert.rejects(refreshAntigravityOAuth('revoked', { findClients: async () => pairs, post, now: now + 60_000 }), (error) => error.status === 401);
+  assert.equal(calls, 1, 'no second round of requests inside the back-off');
 });

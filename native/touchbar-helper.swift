@@ -53,7 +53,7 @@ struct TouchProvider: Decodable {
 struct TouchUsage: Decodable {
     var five: TouchQuota?
     var week: TouchQuota?
-    // 按模型划分的专项限额（例如 Claude 的 Fable 周限额）。
+    // 按模型划分的专项限额（例如 Claude 的 Fable、Antigravity 的 GPT/Claude 周限额）。
     var extra: [TouchQuota]?
 }
 
@@ -209,7 +209,7 @@ final class DashboardView: NSView {
         let usage = provider?.usage
 
         if iqItems.isEmpty {
-            // 没有 IQ 数据的平台：额度块铺满整条，专项限额（如 Fable）也有自己的一块。
+            // 没有 IQ 数据的平台：额度块铺满整条，专项限额（如 Fable、GPT/Claude）也有自己的一块。
             var quotas: [TouchQuota?] = [usage?.five, usage?.week]
             for extra in (usage?.extra ?? []).prefix(2) { quotas.append(extra) }
             let count = CGFloat(quotas.count)
@@ -241,7 +241,12 @@ final class DashboardView: NSView {
         let pct = quota?.remainingPercent
         let isUnlimited = quota?.unlimited == true
         let color: (bar: NSColor, text: NSColor) = isUnlimited ? (.systemGreen, .white) : quotaColor(quota)
-        let inset: CGFloat = 10
+        // 4 块紧凑排版（如 Antigravity 付费档 4 个窗口，每块约 134pt）收紧左右边距与字号，
+        // 不影响 Codex（150pt）与 Claude（180pt）的原有外观。
+        let compact = width < 145
+        let inset: CGFloat = compact ? 8 : 10
+        let labelSize: CGFloat = compact ? 10.5 : 11
+        let labelY: CGFloat = compact ? 5 : 4.5
         drawPill(NSRect(x: x, y: 0, width: width, height: DashboardView.barHeight))
         let barRect = NSRect(x: x + inset, y: 21.5, width: width - inset * 2, height: 4)
         let now = Date().timeIntervalSince1970
@@ -252,13 +257,21 @@ final class DashboardView: NSView {
             && (resetSeconds.map { $0 > now } ?? false)
 
         // 用尽：右侧换成大号的恢复倒计时（红色），进度条整条暗红。
+        // 先量右侧倒计时与沙漏，再按剩余宽度限制左侧标签，保证任何情况下都不重叠。
         if exhausted, let countdown = countdownText(quota?.resetAt) {
-            let labelWidth = drawText(label, at: NSPoint(x: x + inset, y: 4.5), color: DashboardView.secondaryText, size: 11, weight: .semibold)
-            let countdownWidth = drawRightText(countdown, rightX: x + width - inset, y: 1, color: .systemRed, size: 15, weight: .bold)
-            let symbolX = x + width - inset - countdownWidth - 14
-            if symbolX > x + inset + labelWidth + 6 {
-                _ = drawSymbol("hourglass", at: NSPoint(x: symbolX, y: 5), pointSize: 10, color: .systemRed)
+            let countdownSize: CGFloat = compact ? 13 : 15
+            let countdownY: CGFloat = compact ? 3 : 1
+            let countdownWidth = drawRightText(countdown, rightX: x + width - inset, y: countdownY, color: .systemRed, size: countdownSize, weight: .bold)
+            let rawLabelWidth = textWidth(label, size: labelSize, weight: .semibold)
+            let symbolStep: CGFloat = compact ? 12 : 14
+            let symbolX = x + width - inset - countdownWidth - symbolStep
+            let showSymbol = symbolX > x + inset + rawLabelWidth + (compact ? 4 : 6)
+            if showSymbol {
+                _ = drawSymbol("hourglass", at: NSPoint(x: symbolX, y: compact ? 5.5 : 5), pointSize: compact ? 9.5 : 10, color: .systemRed)
             }
+            let rightBound = showSymbol ? symbolX - 4 : (x + width - inset - countdownWidth - 4)
+            let maxLabelWidth = max(0, rightBound - (x + inset))
+            _ = drawTruncatedText(label, at: NSPoint(x: x + inset, y: labelY), maxWidth: maxLabelWidth, color: DashboardView.secondaryText, size: labelSize, weight: .semibold)
             NSColor.systemRed.withAlphaComponent(0.4).setFill()
             NSBezierPath(roundedRect: barRect, xRadius: 2, yRadius: 2).fill()
             return
@@ -268,10 +281,11 @@ final class DashboardView: NSView {
         let pctText = isUnlimited ? "∞" : resetPassed ? "↻" : (pct == nil ? "--" : "\(Int(round(min(max(pct ?? 0, 0), 100))))%")
         let pctWidth = drawRightText(pctText, rightX: x + width - inset, y: 3, color: resetPassed ? DashboardView.secondaryText : color.text, size: 13, weight: .bold)
 
-        // 左侧：窗口名 + 距离重置还有多久。空间不够时倒计时让位。
-        let labelWidth = drawText(label, at: NSPoint(x: x + inset, y: 4.5), color: DashboardView.secondaryText, size: 11, weight: .semibold)
+        // 左侧：窗口名 + 距离重置还有多久。空间不够时倒计时让位，且标签不侵入百分比区。
+        let maxLabelWidth = max(0, (x + width - inset - pctWidth - 4) - (x + inset))
+        let labelWidth = drawTruncatedText(label, at: NSPoint(x: x + inset, y: labelY), maxWidth: maxLabelWidth, color: DashboardView.secondaryText, size: labelSize, weight: .semibold)
         if !isUnlimited, let countdown = countdownText(quota?.resetAt) {
-            let countdownX = x + inset + labelWidth + 7
+            let countdownX = x + inset + labelWidth + (compact ? 5 : 7)
             let room = (x + width - inset - pctWidth - 6) - countdownX
             let symbolWidth: CGFloat = 11
             if room >= symbolWidth + textWidth(countdown, size: 10, weight: .medium) {
@@ -506,6 +520,23 @@ final class DashboardView: NSView {
         let attrs = textAttributes(color: color, size: size, weight: weight)
         (text as NSString).draw(at: point, withAttributes: attrs)
         return ceil((text as NSString).size(withAttributes: attrs).width)
+    }
+
+    @discardableResult
+    private func drawTruncatedText(_ text: String, at point: NSPoint, maxWidth: CGFloat, color: NSColor, size: CGFloat, weight: NSFont.Weight) -> CGFloat {
+        guard maxWidth > 0 else { return 0 }
+        let attrs = textAttributes(color: color, size: size, weight: weight)
+        let fullWidth = ceil((text as NSString).size(withAttributes: attrs).width)
+        if fullWidth <= maxWidth {
+            (text as NSString).draw(at: point, withAttributes: attrs)
+            return fullWidth
+        }
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byTruncatingTail
+        var clipped = attrs
+        clipped[.paragraphStyle] = paragraph
+        (text as NSString).draw(in: NSRect(x: point.x, y: point.y, width: maxWidth, height: 16), withAttributes: clipped)
+        return maxWidth
     }
 
     @discardableResult

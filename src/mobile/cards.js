@@ -874,15 +874,17 @@
       const height = value > 0 ? Math.max(6, (value / max) * 100) : 0;
       return `<i class="hours-bar${hour === peakHour ? ' is-peak' : ''}" style="height:${height.toFixed(1)}%"></i>`;
     }).join('');
+    // Antigravity 两组额度各有 5 小时窗口（2.2.0）：百分比前写上是哪一组。
+    const peakText = (item) => `${item.group ? `${item.group} ` : ''}${Math.round(Number(item.peak) || 0)}%`;
     const describe = (item) => text(lang, 'fiveWindowItem', {
       from: timeShort(lang, item.startAt),
       to: timeShort(lang, item.endAt),
-      v: `${Math.round(Number(item.peak) || 0)}%`
+      v: peakText(item)
     });
     const marks = dayWindows.map((item) => {
       const from = Math.max(start, Number(item.startAt));
       const to = Math.min(end, Number(item.endAt));
-      return `<i class="hours-window" title="${escapeHtml(describe(item))}" style="left:${(((from - start) / span) * 100).toFixed(2)}%;width:${Math.max(0.8, ((to - from) / span) * 100).toFixed(2)}%"></i>`;
+      return `<i class="hours-window${item.alt ? ' is-alt' : ''}" title="${escapeHtml(describe(item))}" style="left:${(((from - start) / span) * 100).toFixed(2)}%;width:${Math.max(0.8, ((to - from) / span) * 100).toFixed(2)}%"></i>`;
     }).join('');
     const head = peakHour >= 0
       ? text(lang, 'hoursPeak', { range: hourRange(peakHour), v: formatTokens(lang, max) })
@@ -895,7 +897,7 @@
     } else if (dayWindows.length) {
       // 用得最多的那个窗口；一样多时取早的
       const top = dayWindows.reduce((best, item) => (Number(item.peak) > Number(best.peak) ? item : best), dayWindows[0]);
-      const params = { n: dayWindows.length, from: timeShort(lang, top.startAt), to: timeShort(lang, top.endAt), v: `${Math.round(Number(top.peak) || 0)}%` };
+      const params = { n: dayWindows.length, from: timeShort(lang, top.startAt), to: timeShort(lang, top.endAt), v: peakText(top) };
       windowText = text(lang, dayWindows.length > 1 ? 'fiveWindowsMany' : 'fiveWindowOne', params);
       windowTitle = dayWindows.map(describe).join(' · ');
     }

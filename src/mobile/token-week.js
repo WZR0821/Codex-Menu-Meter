@@ -63,7 +63,7 @@
   // 型号写法和雷达页一致：gpt-6.2-sol → GPT-6.2 Sol，claude-opus-5-5 → Opus 5.5。
   function formatModelName(value) {
     const raw = String(value || '').replace(/-(\d{8})$/, '');
-    const claudeMatch = raw.match(/^claude-([a-z]+)-(\d+(?:-\d+)*)$/i);
+    const claudeMatch = raw.match(/^claude-([a-z]+)-(\d+(?:-\d+)*)(?:-(?:high|medium|low|max|xhigh|thinking))?$/i);
     if (claudeMatch) {
       const family = claudeMatch[1];
       const version = claudeMatch[2].split('-').join('.');
@@ -75,6 +75,10 @@
         ? ` ${gptMatch[2].split('-').filter(Boolean).map((word) => `${word.charAt(0).toUpperCase()}${word.slice(1)}`).join(' ')}`
         : '';
       return `GPT-${gptMatch[1]}${suffix}`;
+    }
+    if (/^gpt-oss(?:[-_].+)?$/i.test(raw)) {
+      const rest = raw.slice(7).replace(/^[-_]+/, '').toUpperCase();
+      return rest ? `GPT-OSS ${rest}` : 'GPT-OSS';
     }
     if (/^gpt-/i.test(raw)) return raw.replace(/^gpt/i, 'GPT');
     // Antigravity（2.1.0）：gemini-4-hydrogen → Gemini 4 Hydrogen，gemini-3.8-flash → Gemini 3.8 Flash。
