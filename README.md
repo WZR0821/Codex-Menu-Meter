@@ -2,7 +2,6 @@
 
 > [!IMPORTANT]
 > **最新版 2.2.0 由 Gemini Neon + Claude Opus 5.5 完成。**
-> 本 APP 由 Claude Fable 5.2 及 GPT6 Astra 开发完成。
 
 <img src="assets/icon-source.png" width="128" alt="融合 Codex 终端与 Claude 星芒的新图标">
 
