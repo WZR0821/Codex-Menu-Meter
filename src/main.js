@@ -32,6 +32,11 @@ const {
   serializeStore: serializeDailyStore,
   summarizeDayRecord
 } = require('./daily-store');
+const {
+  createModelColorStore,
+  candidatesFromDayRecords,
+  candidatesFromActivityDays
+} = require('./model-colors');
 const { STATUS_PAGES, normalizeStatusSummary } = require('./service-status');
 const { ForegroundProviderTracker } = require('./foreground-provider');
 const {
@@ -2933,6 +2938,11 @@ const HISTORY_VIEW_DAYS = 366;
 const HISTORY_BACKFILL_DELAY_MS = 20_000;
 let dailyStore = null;
 let dailyStoreLoading = null;
+// 型号配色登记表（3.0.1，方案 C）：每个型号一个固定的配色号，三家面板共用，细节见 src/model-colors.js。
+const modelColorStore = createModelColorStore({
+  filePath: path.join(app.getPath('userData'), 'model-colors.json'),
+  writeFile: (file, contents) => writeFileAtomic(file, contents)
+});
 let dailyStoreSaveTimer = null;
 const historyBackfill = { active: false, running: null, queued: new Set() };
 
@@ -3046,8 +3056,28 @@ async function attachHistory(provider, activity, entries) {
       .sort()
       .map((day) => summarizeDayRecord(day, providerStore.days[day]))
   };
+  attachModelColors(activity, providerStore);
   scheduleHistoryBackfill(provider);
   return activity;
+}
+
+// 把这一家存档里和现扫到的型号都登记进配色表，再把整张表挂到活动数据上（两端画图时按它查颜色）。
+// 新登记的型号接过代表色时，旧的那个会改号，所以表有变化就顺手换掉另外两家活动数据里的表。
+function attachModelColors(activity, providerStore) {
+  let result;
+  try {
+    result = modelColorStore.sync([
+      ...candidatesFromDayRecords(providerStore?.days),
+      ...candidatesFromActivityDays(activity?.days)
+    ]);
+  } catch {
+    return;
+  }
+  activity.modelColors = result.book;
+  if (!result.changed) return;
+  for (const slice of [state.tokenActivity, state.claudeActivity, state.antigravityActivity]) {
+    if (slice?.data && slice.data !== activity) slice.data.modelColors = result.book;
+  }
 }
 
 function scheduleHistoryBackfill(provider) {

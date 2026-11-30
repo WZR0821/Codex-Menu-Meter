@@ -2,7 +2,7 @@
 
 ## 1. 文档信息
 
-- 当前基线版本：`3.0.0`
+- 当前基线版本：`3.0.1`
 - 应用名称：Glaudex（3.0.0 起；之前叫 Codex Menu Meter，GitHub 仓库从 `WZR0821/Codex-Menu-Meter` 改名为 `WZR0821/Glaudex`）
 - Bundle ID：`local.glaudex`（3.0.0 之前是 `local.codex-menu-meter`）
 - 技术栈：Electron 43、Node.js、原生 Swift Touch Bar helper、Objective-C++ 面板窗口模块（Node-API）
@@ -348,7 +348,7 @@ Touch Bar（2.2.0）：Antigravity 固定三栏 `5h | 7d | GPT/Claude`（`buildA
 采样（含重置时间）只记一次；近 24 小时视图超过 200 点时按 8 分钟桶压缩（`pace.compactSamples`）。按小时分布里，
 另一组的 5 小时窗口带 `group` 和 `alt`，文字注明分组、色块换色（`cards.js` 的 `hoursHtml`）。
 
-### 6.8 3.0.0：改名、三段页签、型号配色
+### 6.8 3.0.0 / 3.0.1：改名、三段页签、型号配色、Google 重置卡
 
 - **改名 Glaudex**：`package.json` 的 `name` 是 `glaudex`、`build.productName` 是 `Glaudex`、`appId` 是 `local.glaudex`。
   数据目录跟着 `name` 走，所以 `main.js` 最前面的 `migrateLegacyUserData` 在第一次启动时把
@@ -359,12 +359,29 @@ Touch Bar（2.2.0）：Antigravity 固定三栏 `5h | 7d | GPT/Claude`（`buildA
 - **页签「用量 / 重置 / 雷达」**：重置从雷达子页拆成顶层页签（桌面 `#resetPanel`，手机 `#resetView`）。
   `hasRadar` 只有 codex（Claude 雷达站已停更，主进程也不再调 `refreshClaudeRadar`），`hasReset` 是 codex / claude / antigravity，
   附加平台两者都没有。桌面页签栏三段 216pt、两段 156pt；手机滑块按可见按钮数摆（`syncViewThumb`）。
-  Google 的重置页：AI 点数（`antigravity.js` 的 `aiCreditsOf`，本机 `userStatus.userTier.availableCredits`、后台 `paidTier.availableCredits`，
-  proto3 省略 0 所以没有 `creditAmount` 就是 0 点）加四个窗口的重置时间（`antigravityResetRows`，按 Antigravity 5h、一周、GPT/Claude 5h、一周排）。
-- **7 天直方图配色**（`token-week.js` 的 `weekSeries`）：每个型号一个 slot，各家最强的型号用 `gpt` / `claude` / `google`
-  （代表色和平台主题色一致），其余按用量依次取 `p1`–`p8`；没记型号的用量是 `other`（灰，图例写「未知型号」）。
+  Google 的重置页（3.0.1 起）：最上面和 GPT、Claude 一样是「重置卡」，Google 还没开放这个接口，`antigravity.js` 的 `resetCreditsOf`
+  固定返回 `unavailableReason: 'not_released'`，界面写「暂未开放」（Antigravity 1.x 的额度接口 bucket 只有剩余比例、剩余量、重置时间，
+  套餐信息里也没有重置卡；开放后在 `resetCreditsOf` 接上，字段照 Codex 的 `resetCredits` 归一）。3.0.0 在这个位置放过 Google One 的
+  AI 点数（`availableCredits`），那不是重置卡，3.0.1 去掉了。下面是四个窗口的重置时间（`antigravityResetRows`，按 Antigravity 5h、一周、GPT/Claude 5h、一周排）。
+- **7 天直方图配色**（3.0.1 起「家族色系」，用户从三个方案里选的方案 C；之前的按名字换算、莫兰迪调色板都被否了）：
+  每个型号一个全局固定的颜色，所有面板里同一型号同一色、型号之间不重复。
+  - **登记表** `src/model-colors.js`（存 `userData/model-colors.json`）：主进程在 `attachHistory` 里把这一家存档里和现扫到的型号都登记一遍
+    （`attachModelColors`），型号名先过 `colorKey`（去掉日期和 `-high` 等思考档后缀，所以 Antigravity 的 `claude-opus-5-5-high`
+    和 Claude 面板的 Opus 同色）。每家（gpt / claude / google）登记过的最强型号用代表色（`mains`，不占号）；其余型号发这一家最小的空号，
+    发了不改、不回收；同一批新型号按近 30 天用量、最后使用日期、名字排先后。出现更强的新型号时它接过代表色，旧的那个改发一个号。
+    认不出是哪家的（Kimi 等）归 `misc`（紫色系），没有代表色。整张表挂在三份活动数据的 `modelColors` 上（`mobile-server.js`
+    的 `sanitizeModelColors` 转给手机），表变了会顺手换掉另外两家活动数据里的表。
+  - **画图** `token-week.js` 的 `weekSeries(days, book)`：slot 是代表色 `gpt` / `claude` / `google`，或 `<家族>-<号>`（如 `claude-0`）；
+    同一 colorKey 的几个原始名字并成图例里的一项。登记表里没有的型号临时挑这一家没被登记表、也没被这张图占用的最小号
+    （这一家在登记表里还没有代表色时，图里最强的那个先用代表色）。没记型号的用量是 `other`（灰，图例写「未知型号」）。
+  - **颜色** `shadeColor(family, shade, dark)`：OKLCH 换 sRGB，色相 GPT 257、Claude 39、Google 147、misc 300；
+    `LIGHT_STEPS` 是给用户看过的方案 C 预览那 6 档 [明度, 彩度]，`DARK_STEPS` 是深色另配的 6 档（照浅色平移的话 Claude 1 号会和代表色撞成一样），
+    同一家里两两 CIEDE2000 浅色约 7.8 起、深色约 9.2 起；第 7 个号起色相依次偏 +10、−10、+20、−20 度再循环。
+    色值不写在样式表里：`cards.js` 的 `ensureSeriesStyles` 用到哪个号就插一条 `.series-<slot>` 规则（浅色，加桌面
+    `html[data-appearance="dark"]` 和手机 `prefers-color-scheme: dark` 两条深色）。样式表里只剩代表色和灰色（`apple.css`、`mobile/app.css`）。
+  - **柱子**（3.0.1）：每段四角 2px 圆角，段间 3px（以前 2px、方角），两端一样。
   谁最强看 `modelStrength`：先比档位（Claude：Fable > Opus > Sonnet > Haiku；GPT：Astra > Sol > 无档位 > Terra > Luna，gpt-oss 最低；
-  Gemini：Neon > Carbon > Argon > Hydrogen > Flash，照 Antigravity 型号列表的顺序），再比版本。颜色变量两端各一份（`apple.css`、`app.css`）。
+  Gemini：Neon > Carbon > Argon > Hydrogen > Flash，照 Antigravity 型号列表的顺序），再比版本。
   图例可换行、不截断；7 天图和 30 天格子叠在同一格，图例多一行柱区就矮一行，卡片尺寸不变。
 - **30 天格子深浅**：两端共用 `heatLevels`，按窗口内有用量的天排名分五档（以前按占最高那天的比例，一两天特别忙时其余全挤在最浅档）。
 - **额度曲线图例在右**（只改了桌面）：`.trend-section > .disclosure-content` 是两列网格，`#usageTrend` 和 `.trend-card` 用 `display: contents`
@@ -624,6 +641,7 @@ CMM_SYNC_QA_URL=http://127.0.0.1:8799 npm run qa:cloud -- /tmp/cmm-cloud.png
 | `token-daily.json` | 每天的 token 分量汇总，最多 800 天（2.0.0） |
 | `codex-archive-cache.json` | Codex 压缩会话的解析缓存（2.0.0） |
 | `model-prices.json` | LiteLLM 价格表缓存（2.0.0） |
+| `model-colors.json` | 型号配色登记表：每个型号分到的家族和颜色编号、各家用代表色的型号（3.0.1，见 6.8） |
 | `alert-state.json` | 已发过的提醒、重置卡到期提醒记录、新版本检查结果 |
 | `radar-cache.json` | 雷达数据缓存 |
 | `touchbar-state.json` | Touch Bar 脱敏显示状态 |

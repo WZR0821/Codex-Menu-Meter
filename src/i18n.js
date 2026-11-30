@@ -230,14 +230,6 @@
     resetSourceClaude: ['来自 Claude 官方用量接口', 'From the official Claude usage API', 'Claude 公式の使用量 API より'],
     resetSourceCodex: ['来自 Codex 官方用量接口', 'From the official Codex usage API', 'Codex 公式の使用量 API より'],
     resetSourceAntigravity: ['来自 Antigravity 官方额度接口', 'From the official Antigravity quota API', 'Antigravity 公式のクォータ API より'],
-    // Google（Antigravity）的 AI 点数（3.0.0）：模型额度用完后可改用 Google One 的 AI 点数继续用。
-    aiCreditsTitle: ['AI 点数', 'AI credits', 'AI クレジット'],
-    aiCreditsBalance: ['当前 {n} 点', '{n} available', '残り {n}'],
-    aiCreditsKind: ['Google One AI 点数', 'Google One AI credits', 'Google One AI クレジット'],
-    aiCreditsUsable: ['可用', 'Usable', '利用可'],
-    aiCreditsShort: ['点数不足', 'Not enough', '不足'],
-    aiCreditsNote: ['模型额度用完后才会使用', 'Used only after a model quota runs out', 'モデルの使用枠を使い切った後に使われます'],
-    aiCreditsMinimum: ['至少 {n} 点才能用', 'Needs at least {n}', '{n} 以上で利用可'],
     resetCardsTitle: ['重置卡', 'Reset credits', 'リセットカード'],
     statusAvailable: ['可用', 'Available', '利用可'],
     statusRedeemed: ['已使用', 'Used', '使用済み'],
@@ -252,6 +244,13 @@
     resetKindGeneric: ['额度重置', 'Limit reset', '使用枠リセット'],
     resetsLeftLine: ['剩余 {left}/{total} 次', '{left} of {total} left', '残り {left}/{total} 回'],
     resetCardsWithheld: ['官方未提供', 'Not provided', '提供なし'],
+    // Google 的重置卡（3.0.1）：接口还没开放。
+    resetCardsNotReleased: ['暂未开放', 'Not open yet', '未公開'],
+    resetReasonNotReleased: [
+      'Google 还没有开放重置卡接口，开放后会显示在这里。',
+      'Google has not opened its reset credit API yet. Reset credits will show here once it does.',
+      'Google はリセットカードの API をまだ公開していません。公開されるとここに表示されます。'
+    ],
     resetReasonSurface: [
       '官方接口按客户端类型限制，没有向本应用返回重置卡。可在 Claude Code 里输入 /limit-reset 查看。',
       'The official API limits reset credits by client type and did not return them to this app. Run /limit-reset in Claude Code to see them.',

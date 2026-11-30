@@ -462,8 +462,15 @@
       coverageStart,
       historyStatus,
       pricingAsOf: isIsoDay(activity?.pricingAsOf) ? activity.pricingAsOf : null,
-      todayTotals: sumRange(days, today, today)
+      todayTotals: sumRange(days, today, today),
+      modelColors: modelColorsOf(activity)
     };
+  }
+
+  // 型号配色登记表（3.0.1）：主进程随活动数据下发，见 src/model-colors.js；没有就是 null，配色临时挑号。
+  function modelColorsOf(activity) {
+    const book = activity?.modelColors;
+    return book && typeof book === 'object' && !Array.isArray(book) ? book : null;
   }
 
   // ---- 周报（2.0.0，第 27 条）：主进程按本机日志算好上周一到周日（src/usage-recap.js），这里只整理和排版 ----
@@ -549,6 +556,7 @@
       historyStatus,
       pricingAsOf: isIsoDay(activity?.pricingAsOf) ? activity.pricingAsOf : null,
       todayTotals: sumRange(days, today, today),
+      modelColors: modelColorsOf(activity),
       report
     };
   }
@@ -636,11 +644,48 @@
     return { tokens: bucket.totals.tokens, models: bucket.totals.models };
   }
 
-  // 配色按整个范围的合计一次性分号（每个模型一色，各家最强的用代表色，见 token-week.js），图例、柱子、明细同一套。
-  // 周报没有柱子，按上周的合计分号。
+  // 配色按整个范围的合计排图例（每个模型一色，各家最强的用代表色，其余用这一家的深浅色，号来自登记表，
+  // 见 token-week.js），图例、柱子、明细同一套。周报没有柱子，按上周的合计排。
   function seriesFor(view) {
-    if (view?.range === 'recap') return TOKEN_WEEK.weekSeries([{ tokens: view.totals.tokens, models: view.totals.models }]);
-    return TOKEN_WEEK.weekSeries(view.buckets.map(pseudoDay));
+    const days = view?.range === 'recap'
+      ? [{ tokens: view.totals.tokens, models: view.totals.models }]
+      : view.buckets.map(pseudoDay);
+    return makeSeries(days, view?.modelColors || null);
+  }
+
+  function makeSeries(days, book) {
+    const series = TOKEN_WEEK.weekSeries(days, book);
+    ensureSeriesStyles(series);
+    return series;
+  }
+
+  // 家族色系（3.0.1）的颜色不写死在样式表里：用到哪个号，就把它的浅色、深色写成样式规则插进页面，两端都用这一份。
+  // 桌面的深浅色看 html[data-appearance]（src/theme.js），手机页没有这个属性、跟系统。node 里跑测试时没有 document，什么也不做。
+  const injectedSlots = new Set();
+  function ensureSeriesStyles(series) {
+    if (typeof document === 'undefined' || !document.head) return;
+    const rules = [];
+    for (const slot of new Set(series.slots.values())) {
+      if (injectedSlots.has(slot)) continue;
+      const shade = TOKEN_WEEK.parseShadeSlot(slot);
+      if (!shade) continue;
+      injectedSlots.add(slot);
+      const light = TOKEN_WEEK.shadeColor(shade.family, shade.shade, false);
+      const dark = TOKEN_WEEK.shadeColor(shade.family, shade.shade, true);
+      rules.push(
+        `.series-${slot} { --series-color: ${light}; }`,
+        `html[data-appearance="dark"] .series-${slot} { --series-color: ${dark}; }`,
+        `@media (prefers-color-scheme: dark) { html:not([data-appearance]) .series-${slot} { --series-color: ${dark}; } }`
+      );
+    }
+    if (!rules.length) return;
+    let style = document.getElementById('series-shade-colors');
+    if (!style) {
+      style = document.createElement('style');
+      style.id = 'series-shade-colors';
+      document.head.appendChild(style);
+    }
+    style.textContent += `${rules.join('\n')}\n`;
   }
 
   // 稀疏标注：从最右一根往左每 every 根标一个；选中的那根一定标出来，紧挨着它的标注让开，免得重叠。
@@ -925,7 +970,7 @@
   function modelsHtml(totals, { lang, series = null } = {}) {
     const day = { tokens: totals?.tokens || 0, models: totals?.models || [] };
     if (!(day.tokens > 0)) return '';
-    const colors = series || TOKEN_WEEK.weekSeries([day]);
+    const colors = series || makeSeries([day], null);
     const segments = TOKEN_WEEK.weekSegments(day, colors);
     if (!segments.length) return '';
     const names = new Map(colors.named.map((name) => [colors.slots.get(name), modelLabel(name, lang)]));

@@ -113,12 +113,6 @@ function sanitizeUsageSlice(slice) {
       extraWindows: Array.isArray(data.extraWindows)
         ? data.extraWindows.map(sanitizeWindow).filter(Boolean)
         : [],
-      // Google 的 AI 点数（3.0.0），手机重置页用。
-      aiCredits: data.aiCredits ? {
-        type: data.aiCredits.type ? String(data.aiCredits.type).slice(0, 40) : null,
-        amount: safeNumber(data.aiCredits.amount) || 0,
-        minimum: safeNumber(data.aiCredits.minimum) || 0
-      } : null,
       resetCredits: data.resetCredits ? {
         availableCount: safeNumber(data.resetCredits.availableCount) || 0,
         error: data.resetCredits.error ? String(data.resetCredits.error) : null,
@@ -281,9 +275,30 @@ function sanitizeActivitySlice(slice) {
       history: sanitizeActivityHistory(data.history),
       weeklyReport: sanitizeWeeklyReport(data.weeklyReport),
       fiveHourWindows: sanitizeFiveHourWindows(data.fiveHourWindows),
-      fiveHourUnlimited: Boolean(data.fiveHourUnlimited)
+      fiveHourUnlimited: Boolean(data.fiveHourUnlimited),
+      modelColors: sanitizeModelColors(data.modelColors)
     } : null
   };
+}
+
+// 型号配色登记表（3.0.1）：colorKey → { family, shade, main }，手机画图时按它查颜色，和桌面同色。
+function sanitizeModelColors(value) {
+  if (!value || typeof value !== 'object') return null;
+  const out = {};
+  let count = 0;
+  for (const [key, entry] of Object.entries(value)) {
+    if (count >= 400) break;
+    if (!entry || typeof entry !== 'object') continue;
+    const name = String(key).slice(0, 120);
+    const family = ['gpt', 'claude', 'google', 'misc'].includes(entry.family) ? entry.family : null;
+    if (!name || !family) continue;
+    const main = entry.main === true && family !== 'misc';
+    const shade = Number(entry.shade);
+    if (!main && !(Number.isInteger(shade) && shade >= 0 && shade < 1000)) continue;
+    out[name] = { family, shade: main ? null : shade, main };
+    count += 1;
+  }
+  return out;
 }
 
 // 额度去向（2.0.0）：周窗口里本机记录的等价费用和前两个项目（其余并成一行）。

@@ -31,13 +31,6 @@ const TEXT = {
     noneShort: '暂无',
     sourceCodexOfficial: 'Codex 官方',
     sourceAntigravityOfficial: 'Antigravity 官方',
-    aiCreditsTitle: 'AI 点数',
-    aiCreditsBalance: '当前 {n} 点',
-    aiCreditsKind: 'Google One AI 点数',
-    aiCreditsUsable: '可用',
-    aiCreditsShort: '点数不足',
-    aiCreditsNote: '模型额度用完后才会使用',
-    aiCreditsMinimum: '至少 {n} 点才能用',
     usageTitle: '{name} 额度',
     tokenTitle: 'Token 活动',
     appTitle: 'AI 用量',
@@ -130,6 +123,8 @@ const TEXT = {
     resetKindWeekly: '一周重置',
     resetKindFull: '完全重置',
     resetWithheld: '官方接口没有向本应用提供重置卡，可在 Claude Code 里输入 /limit-reset 查看',
+    resetNotReleasedShort: '暂未开放',
+    resetNotReleased: 'Google 还没有开放重置卡接口，开放后会显示在这里',
     updated: '更新 {time}',
     remaining: '{label} 剩余',
     label5h: '5 小时',
@@ -242,13 +237,6 @@ const TEXT = {
     noneShort: '—',
     sourceCodexOfficial: 'Codex official',
     sourceAntigravityOfficial: 'Antigravity official',
-    aiCreditsTitle: 'AI credits',
-    aiCreditsBalance: '{n} available',
-    aiCreditsKind: 'Google One AI credits',
-    aiCreditsUsable: 'Usable',
-    aiCreditsShort: 'Not enough',
-    aiCreditsNote: 'Used only after a model quota runs out',
-    aiCreditsMinimum: 'Needs at least {n}',
     usageTitle: '{name} quota',
     tokenTitle: 'Token activity',
     appTitle: 'AI Usage',
@@ -341,6 +329,8 @@ const TEXT = {
     resetKindWeekly: 'Weekly reset',
     resetKindFull: 'Full reset',
     resetWithheld: 'The official API does not return reset credits to this app. Run /limit-reset in Claude Code to view them.',
+    resetNotReleasedShort: 'Not open yet',
+    resetNotReleased: 'Google has not opened its reset credit API yet. Reset credits will show here once it does.',
     updated: 'Updated {time}',
     remaining: '{label} left',
     label5h: '5 hours',
@@ -452,13 +442,6 @@ const TEXT = {
     noneShort: 'なし',
     sourceCodexOfficial: 'Codex 公式',
     sourceAntigravityOfficial: 'Antigravity 公式',
-    aiCreditsTitle: 'AI クレジット',
-    aiCreditsBalance: '残り {n}',
-    aiCreditsKind: 'Google One AI クレジット',
-    aiCreditsUsable: '利用可',
-    aiCreditsShort: '不足',
-    aiCreditsNote: 'モデルの使用枠を使い切った後に使われます',
-    aiCreditsMinimum: '{n} 以上で利用可',
     usageTitle: '{name} クォータ',
     tokenTitle: 'トークン活動',
     appTitle: 'AI 使用量',
@@ -551,6 +534,8 @@ const TEXT = {
     resetKindWeekly: '週間リセット',
     resetKindFull: 'フルリセット',
     resetWithheld: '公式 API はこのアプリにリセットカードを返しません。Claude Code で /limit-reset を実行して確認できます。',
+    resetNotReleasedShort: '未公開',
+    resetNotReleased: 'Google はリセットカードの API をまだ公開していません。公開されるとここに表示されます。',
     updated: '{time} 更新',
     remaining: '{label} 残量',
     label5h: '5 時間',
@@ -2462,7 +2447,7 @@ function radarTableTemplate(firstLabel, rows) {
 }
 
 // 重置视图（3.0.0，和桌面 renderer.js 的 renderResetCards 同一套内容）：
-// 最上面是能主动用的那块（GPT / Claude 的重置卡，Google 的 AI 点数），下面是各额度窗口自动重置的时间。
+// 最上面是重置卡（Google 的接口还没开放，写明「暂未开放」），下面是各额度窗口自动重置的时间。
 const RESET_PROVIDERS = ['codex', 'claude', 'antigravity'];
 
 function renderResetView(usageSlice) {
@@ -2470,7 +2455,7 @@ function renderResetView(usageSlice) {
   els.resetTitle.textContent = T('viewReset');
   els.resetSource.textContent = T(provider === 'claude' ? 'sourceClaudeOfficial' : provider === 'antigravity' ? 'sourceAntigravityOfficial' : 'sourceCodexOfficial');
   const blocks = [
-    provider === 'antigravity' ? aiCreditsHtml(usage?.aiCredits) : resetCreditsHtml(usage?.resetCredits),
+    resetCreditsHtml(usage?.resetCredits),
     resetScheduleHtml(usage)
   ].filter(Boolean);
   els.resetCards.innerHTML = blocks.length ? blocks.join('') : empty(usageSlice?.error || T('noResetCards'));
@@ -2480,9 +2465,12 @@ function resetCreditsHtml(credits) {
   if (!credits) return '';
   const items = credits.credits || [];
   const withheld = !items.length && credits.unavailableReason && credits.unavailableReason !== 'no_grant';
-  const summary = credits.error || withheld
+  const notReleased = withheld && credits.unavailableReason === 'not_released';
+  const summary = credits.error
     ? T('resetCardsWithheld')
-    : T('creditsAvailable', { n: credits.availableCount ?? items.length });
+    : withheld
+      ? T(notReleased ? 'resetNotReleasedShort' : 'resetCardsWithheld')
+      : T('creditsAvailable', { n: credits.availableCount ?? items.length });
   let body = '';
   if (credits.error) {
     body = `<p class="reset-timeline-note">${escapeHtml(credits.error)}</p>`;
@@ -2494,25 +2482,11 @@ function resetCreditsHtml(credits) {
       resetStatusClass(credit.status)
     )).join('');
   } else if (withheld) {
-    body = `<p class="reset-timeline-note">${escapeHtml(T('resetWithheld'))}</p>`;
+    body = `<p class="reset-timeline-note">${escapeHtml(T(notReleased ? 'resetNotReleased' : 'resetWithheld'))}</p>`;
   }
   return `<div class="reset-timeline">
     <div class="reset-timeline-summary"><span>${escapeHtml(T('resetCardsTitle'))}</span><strong>${escapeHtml(summary)}</strong></div>
     ${body}
-  </div>`;
-}
-
-// Google 的 AI 点数：模型额度用完后可以改用 Google One 的 AI 点数接着用，作用和重置卡相近。
-function aiCreditsHtml(credits) {
-  if (!credits) return '';
-  const amount = Math.max(0, Math.round(Number(credits.amount) || 0));
-  const minimum = Number(credits.minimum) > 0 ? Math.round(Number(credits.minimum)) : 0;
-  const usable = minimum ? amount >= minimum : amount > 0;
-  const number = (value) => new Intl.NumberFormat(lang).format(value);
-  const detail = `${T('aiCreditsNote')}${minimum ? ` · ${T('aiCreditsMinimum', { n: number(minimum) })}` : ''}`;
-  return `<div class="reset-timeline">
-    <div class="reset-timeline-summary"><span>${escapeHtml(T('aiCreditsTitle'))}</span><strong>${escapeHtml(T('aiCreditsBalance', { n: number(amount) }))}</strong></div>
-    ${resetTimelineItem(T('aiCreditsKind'), T(usable ? 'aiCreditsUsable' : 'aiCreditsShort'), detail, usable ? 'available' : 'neutral')}
   </div>`;
 }
 

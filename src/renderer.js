@@ -1285,7 +1285,7 @@ els.statusLine?.addEventListener('click', (event) => {
 });
 
 // 3.0.0 起页签是「用量 / 重置 / 雷达」。雷达（IQ、额度雷达）只有 GPT 有：Claude 的雷达站已停更。
-// 重置页（重置卡或 AI 点数，加上各额度窗口的重置时间）GPT、Claude、Google 都有；附加平台只有用量页。
+// 重置页（重置卡，加上各额度窗口的重置时间）GPT、Claude、Google 都有；附加平台只有用量页。
 function hasRadar(provider) {
   return provider === 'codex';
 }
@@ -2401,12 +2401,10 @@ function renderResetCards(state, provider) {
   if (els.resetTitle) els.resetTitle.textContent = T('tabReset');
   syncResetSourceButton(provider);
   const usageState = activeSlices(state).usage || {};
-  // 最上面是能主动用的那块（GPT / Claude 的重置卡，Google 的 AI 点数）；下面是各额度窗口自动重置的时间，都来自官方接口。
-  // Claude 雷达站的校准说明不再放这里：雷达只剩 GPT 有。
+  // 最上面是重置卡（GPT 的重置卡接口、Claude 官方用量接口的可用重置；Google 的接口还没开放，写明「暂未开放」），
+  // 下面是各额度窗口自动重置的时间，都来自官方接口。Claude 雷达站的校准说明不再放这里：雷达只剩 GPT 有。
   const blocks = [
-    provider === 'antigravity'
-      ? aiCreditsTemplate(usageState.data?.aiCredits)
-      : resetCreditsTemplate(usageState.data?.resetCredits, provider),
+    resetCreditsTemplate(usageState.data?.resetCredits, provider),
     resetScheduleTemplate(usageState, provider)
   ];
   els.resetCards.innerHTML = blocks.filter(Boolean).join('');
@@ -2457,36 +2455,6 @@ function antigravityResetRows(usage) {
       const group = groupOf(item);
       return { title: group ? `${base} · ${group}` : base, window: item, tone: item.fold === 'five' ? 'five' : 'week' };
     });
-}
-
-// Google 的 AI 点数：Antigravity 的模型额度用完后，可以改用 Google One 的 AI 点数接着用（官方客户端「Use AI credits」），
-// 作用和 GPT / Claude 的重置卡相近，所以放在重置页同一个位置。没读到（旧版 Antigravity 或接口没给）时整块不显示。
-function aiCreditsTemplate(credits) {
-  if (!credits) return '';
-  const amount = Number.isFinite(Number(credits.amount)) ? Math.max(0, Math.round(Number(credits.amount))) : 0;
-  const minimum = Number(credits.minimum) > 0 ? Math.round(Number(credits.minimum)) : 0;
-  const usable = minimum ? amount >= minimum : amount > 0;
-  const detail = minimum ? T('aiCreditsMinimum', { n: formatInteger(minimum) }) : T('aiCreditsNote');
-  return `
-    <div class="reset-timeline reset-credits">
-      <div class="reset-timeline-summary">
-        <span>${escapeHtml(T('aiCreditsTitle'))}</span>
-        <strong>${escapeHtml(T('aiCreditsBalance', { n: formatInteger(amount) }))}</strong>
-      </div>
-      <div class="reset-timeline-list">
-        ${resetTimelineItemTemplate(
-          T('aiCreditsKind'),
-          T(usable ? 'aiCreditsUsable' : 'aiCreditsShort'),
-          `${T('aiCreditsNote')}${minimum ? ` · ${detail}` : ''}`,
-          usable ? 'available' : 'neutral'
-        )}
-      </div>
-    </div>
-  `;
-}
-
-function formatInteger(value) {
-  return new Intl.NumberFormat(lang).format(Number(value) || 0);
 }
 
 function resetScheduleRowTemplate({ title, window: windowValue, unlimited = false, tone = 'five' }) {
@@ -2558,9 +2526,11 @@ function resetCreditsTemplate(credits, provider) {
   } else if (withheld) {
     body = `<p class="reset-timeline-note">${escapeHtml(resetWithheldText(credits.unavailableReason))}</p>`;
   }
-  const summary = credits.error || withheld
+  const summary = credits.error
     ? T('resetCardsWithheld')
-    : T('creditsAvailable', { n: credits.availableCount ?? items.length });
+    : withheld
+      ? T(credits.unavailableReason === 'not_released' ? 'resetCardsNotReleased' : 'resetCardsWithheld')
+      : T('creditsAvailable', { n: credits.availableCount ?? items.length });
   return `
     <div class="reset-timeline reset-credits">
       <div class="reset-timeline-summary">
@@ -2590,6 +2560,7 @@ function resetCreditDetail(credit) {
 // 接口明确表示这次不给出重置卡时的说明。surface：按客户端类型限制，本应用不在名单里。
 function resetWithheldText(reason) {
   if (reason === 'surface') return T('resetReasonSurface');
+  if (reason === 'not_released') return T('resetReasonNotReleased');
   return T('resetReasonOther', { reason });
 }
 

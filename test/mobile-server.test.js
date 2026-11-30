@@ -176,6 +176,26 @@ test('mobile payload carries stored daily summaries and weekly attribution for t
   assert.equal(activity.windows.fiveHour.attribution, undefined);
 });
 
+test('mobile payload carries the model color book so the phone uses the same colors (3.0.1)', () => {
+  const state = sampleState();
+  state.tokenActivity.data.modelColors = {
+    'gpt-6.2-astra': { family: 'gpt', shade: null, main: true },
+    'gpt-6.2-sol': { family: 'gpt', shade: 1, main: false, secret: 'x' },
+    'kimi-k3': { family: 'misc', shade: 0, main: true },
+    'bad-family': { family: 'oops', shade: 0 },
+    'bad-shade': { family: 'gpt', shade: -2 },
+    'no-entry': null
+  };
+  const book = createMobilePayload(state).providers.codex.activity.data.modelColors;
+  assert.deepEqual(book, {
+    'gpt-6.2-astra': { family: 'gpt', shade: null, main: true },
+    'gpt-6.2-sol': { family: 'gpt', shade: 1, main: false },
+    'kimi-k3': { family: 'misc', shade: 0, main: false }
+  });
+  delete state.tokenActivity.data.modelColors;
+  assert.equal(createMobilePayload(state).providers.codex.activity.data.modelColors, null);
+});
+
 test('mobile payload carries hours, five-hour windows and the weekly report for the day detail and 周报 (2.0.0)', () => {
   const state = sampleState();
   const data = state.tokenActivity.data;

@@ -1,4 +1,4 @@
-// Token 活动「近 7 天」直方图的纯计算（1.1.0）：每个模型配什么色、每天每段多高、型号怎么写；3.0.0 起 30 天格子的深浅分档也在这里。
+// Token 活动「近 7 天」直方图的纯计算（1.1.0）：每个模型配什么色、每天每段多高、型号怎么写；3.0.0 起 30 天格子的深浅分档也在这里，3.0.1 起家族色系的颜色换算也在这里。
 // 桌面面板（src/renderer.js）和手机页（src/mobile/mobile.js）共用这一份，测试在 test/token-week.test.js。
 (function (global, factory) {
   const api = factory();
@@ -6,10 +6,23 @@
   if (global) global.CMM_TOKEN_WEEK = api;
 })(typeof window !== 'undefined' ? window : null, function () {
   const WEEK_DAYS = 7;
-  // 3.0.0 起每个型号单独一色，不再把用量少的并成「其他」。各家最强的型号用这一家的代表色
-  // （GPT 蓝、Claude 橙、Google 绿，和平台切换的主题色一致）；其余型号按用量从高到低
-  // 依次取 PALETTE_SIZE 个区分色（避开这三种代表色），型号再多就循环。
-  const PALETTE_SIZE = 8;
+  // 3.0.0 起每个型号单独一色，不再把用量少的并成「其他」。
+  // 3.0.1 起按「家族色系」配色（用户从三个方案里选的方案 C）：
+  //   - 各家当前最强的型号用这一家的代表色（GPT 蓝、Claude 橙、Google 绿，和平台切换的主题色一致），slot 是 'gpt' / 'claude' / 'google'；
+  //   - 同一家的其他型号用这一家色相的深浅变化（shadeColor），slot 写成 '<家族>-<号>'，例如 'claude-0'；
+  //     认不出是哪家的型号（Kimi 等）用紫色系，家族记作 'misc'，没有代表色。
+  //   - 号由主进程的登记表（src/model-colors.js，存在 model-colors.json）发，一个型号一个号、发了不改，
+  //     所以同一型号在三家面板、每次刷新、过了几个月都是同一个颜色，所有型号之间也不重复。
+  //     登记表随活动数据下发（activity.modelColors），这里只按它查；登记表里没有的型号临时挑一个没人用的号。
+  // 颜色在这里算（OKLCH 换成 sRGB），cards.js 把用到的号写成样式规则插进页面，两端共用。
+  const FAMILY_HUES = { gpt: 257, claude: 39, google: 147, misc: 300 };
+  // 每个号的 [明度, 彩度]。浅色这一组就是给用户看过的方案 C 预览；深色另配一组（深底上明度要高，
+  // 照浅色平移会让 Claude 的第 2 个号和代表色撞成一样），两组同一家里两两 CIEDE2000 都在 7.8 / 9.2 以上，
+  // 和代表色、未知型号的灰色也拉开。第 7 个号起色相依次偏 +10、−10、+20、−20 度再循环这 6 档。
+  const LIGHT_STEPS = [[0.80, 0.08], [0.52, 0.13], [0.88, 0.05], [0.44, 0.10], [0.72, 0.06], [0.60, 0.05]];
+  const DARK_STEPS = [[0.78, 0.12], [0.56, 0.10], [0.92, 0.06], [0.68, 0.06], [0.78, 0.04], [0.60, 0.04]];
+  const HUE_SHIFTS = [0, 10, -10, 20, -20];
+  const SHADE_FAMILIES = Object.keys(FAMILY_HUES);
   // 兼容旧调用：以前只给前三个型号单独配色。现在不再截断，这个常数只留作导出。
   const SERIES_LIMIT = Infinity;
 
@@ -51,10 +64,79 @@
     return 0;
   }
 
-  // 配色跟着模型走：按整个范围的合计排名一次性分号，同一张图、图例和提示用同一套编号，
-  // 不会因为某一天的排名变化而换色。slot 是 'gpt' / 'claude' / 'google'（各家最强型号）或 'p1'…'p8'。
+  // 登记表和配色用的型号名：去掉日期和思考档后缀，Claude 面板里的 claude-opus-5-5 和 Antigravity 里的
+  // claude-opus-5-5-high 算同一个型号、同一个颜色。
+  function colorKey(name) {
+    return String(name || '').toLowerCase()
+      .replace(/-(\d{8})$/, '')
+      .replace(/-(?:high|medium|low|max|xhigh|thinking)$/, '');
+  }
+
+  // 配色按哪一家的色系：认不出的归 'misc'（紫色系）。
+  function shadeFamily(name) {
+    return modelFamily(name) || 'misc';
+  }
+
+  function isShadeFamily(value) {
+    return SHADE_FAMILIES.includes(value);
+  }
+
+  // OKLCH → sRGB 十六进制；超出 sRGB 时逐步降彩度，色相和明度不变。
+  function oklchHex(lightness, chroma, hue) {
+    const angle = (hue * Math.PI) / 180;
+    for (let c = chroma; c >= 0; c -= 0.005) {
+      const a = c * Math.cos(angle);
+      const b = c * Math.sin(angle);
+      const l = (lightness + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+      const m = (lightness - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+      const s = (lightness - 0.0894841775 * a - 1.2914855480 * b) ** 3;
+      const rgb = [
+        4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+        -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+        -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s
+      ];
+      if (rgb.every((value) => value >= -0.0005 && value <= 1.0005)) {
+        return `#${rgb.map((value) => {
+          const linear = Math.min(1, Math.max(0, value));
+          const encoded = linear <= 0.0031308 ? 12.92 * linear : 1.055 * linear ** (1 / 2.4) - 0.055;
+          return Math.round(encoded * 255).toString(16).padStart(2, '0');
+        }).join('')}`;
+      }
+    }
+    return '#8e8e93';
+  }
+
+  // 某一家第 shade 号的颜色（shade 从 0 起），dark 为真给深色模式用的那一组。
+  function shadeColor(family, shade, dark = false) {
+    const index = Math.max(0, Math.floor(Number(shade) || 0));
+    const steps = dark ? DARK_STEPS : LIGHT_STEPS;
+    const [lightness, chroma] = steps[index % steps.length];
+    const hue = (FAMILY_HUES[family] ?? FAMILY_HUES.misc) + HUE_SHIFTS[Math.floor(index / steps.length) % HUE_SHIFTS.length];
+    return oklchHex(lightness, chroma, hue);
+  }
+
+  // 'claude-3' → { family: 'claude', shade: 3 }；代表色、灰色等其他 slot 返回 null。
+  function parseShadeSlot(slot) {
+    const match = String(slot || '').match(/^([a-z]+)-(\d{1,3})$/);
+    if (!match || !isShadeFamily(match[1])) return null;
+    return { family: match[1], shade: Number(match[2]) };
+  }
+
+  // 登记表里一条记录对应的 slot；记录不完整返回 null。
+  function bookSlot(entry) {
+    if (!entry || typeof entry !== 'object' || !isShadeFamily(entry.family)) return null;
+    if (entry.main === true && entry.family !== 'misc') return entry.family;
+    const shade = Number(entry.shade);
+    return Number.isInteger(shade) && shade >= 0 ? `${entry.family}-${shade}` : null;
+  }
+
+  // 配色跟着模型走：按整个范围的合计排名排图例，同一张图、图例和提示用同一套 slot。
+  // book 是登记表（activity.modelColors：colorKey → { family, shade, main }）。同一个 colorKey 的几个原始型号名
+  // （带不带 -high）并成图例里的一项，用量最多的那个名字当代表，slots 里每个原始名字都能查到。
+  // 登记表里没有的型号（或没传登记表时）临时配色：这一家在登记表里还没有代表色型号的话，图里最强的那个用代表色；
+  // 其余从这一家没被登记表、也没被这张图占用的号里挑最小的。
   // 没记型号的用量（day.tokens 比各模型之和多出的部分，以及型号写成 '?' 的）单独一个灰色 'other'，图例写「未知型号」。
-  function weekSeries(days) {
+  function weekSeries(days, book = null) {
     const totals = new Map();
     let unattributed = 0;
     for (const day of days || []) {
@@ -68,26 +150,62 @@
       }
       unattributed += Math.max(0, Number(day?.tokens || 0) - attributed);
     }
-    const ranked = [...totals.entries()].sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]));
-    const named = ranked.map(([name]) => name);
-    const strongest = new Map();
-    for (const name of named) {
-      const family = modelFamily(name);
-      if (!family) continue;
-      const current = strongest.get(family);
-      // 一样强时用量多的优先（named 已按用量排好，只在严格更强时替换）。
-      if (!current || modelStrength(name) > modelStrength(current)) strongest.set(family, name);
+    const groups = new Map();
+    for (const [name, value] of [...totals.entries()].sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))) {
+      const key = colorKey(name);
+      const group = groups.get(key) || { key, names: [], total: 0 };
+      group.names.push(name);
+      group.total += value;
+      groups.set(key, group);
     }
-    const slots = new Map();
-    let next = 0;
-    for (const name of named) {
-      const family = modelFamily(name);
-      if (family && strongest.get(family) === name) {
-        slots.set(name, family);
+    const ranked = [...groups.values()].sort((left, right) => right.total - left.total || left.key.localeCompare(right.key));
+    const entries = book && typeof book === 'object' ? book : {};
+    const reserved = new Set();
+    const bookMains = new Set();
+    for (const entry of Object.values(entries)) {
+      const slot = bookSlot(entry);
+      if (!slot) continue;
+      reserved.add(slot);
+      if (slot === entry.family) bookMains.add(slot);
+    }
+    const used = new Set();
+    const slotOf = new Map();
+    const loose = [];
+    for (const group of ranked) {
+      const slot = bookSlot(entries[group.key]);
+      if (slot && !used.has(slot)) {
+        used.add(slot);
+        slotOf.set(group.key, slot);
       } else {
-        slots.set(name, `p${(next % PALETTE_SIZE) + 1}`);
-        next += 1;
+        loose.push(group);
       }
+    }
+    // 临时配色：先定各家代表色（一样强时用量多的优先），再按用量依次发号。
+    const looseMains = new Map();
+    for (const group of loose) {
+      const family = modelFamily(group.key);
+      if (!family || bookMains.has(family) || used.has(family)) continue;
+      const current = looseMains.get(family);
+      if (!current || modelStrength(group.key) > modelStrength(current.key)) looseMains.set(family, group);
+    }
+    for (const group of loose) {
+      const family = shadeFamily(group.key);
+      let slot;
+      if (looseMains.get(family) === group) {
+        slot = family;
+      } else {
+        let shade = 0;
+        while (reserved.has(`${family}-${shade}`) || used.has(`${family}-${shade}`)) shade += 1;
+        slot = `${family}-${shade}`;
+      }
+      used.add(slot);
+      slotOf.set(group.key, slot);
+    }
+    const named = [];
+    const slots = new Map();
+    for (const group of ranked) {
+      named.push(group.names[0]);
+      for (const name of group.names) slots.set(name, slotOf.get(group.key));
     }
     return { named, slots, hasOther: unattributed > 0 };
   }
@@ -167,7 +285,14 @@
   return {
     WEEK_DAYS,
     SERIES_LIMIT,
-    PALETTE_SIZE,
+    FAMILY_HUES,
+    LIGHT_STEPS,
+    DARK_STEPS,
+    colorKey,
+    shadeFamily,
+    shadeColor,
+    parseShadeSlot,
+    bookSlot,
     modelTokens,
     modelFamily,
     modelStrength,

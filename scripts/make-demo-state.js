@@ -12,6 +12,7 @@
 const fs = require('fs');
 const path = require('path');
 const { lastCompleteWeek } = require('../src/usage-recap');
+const { emptyRegistry, syncRegistry, registryBook, candidatesFromActivityDays } = require('../src/model-colors');
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
@@ -585,8 +586,8 @@ function main() {
     // Antigravity 免费档（Starter）的样子：Gemini 只有一周额度，Claude/GPT 有 5 小时和一周，后者并进「一周」卡。
     antigravityUsage: usage({
       planType: 'Starter',
-      // AI 点数（3.0.0 的重置页）：和 2026-11-30 本机真实返回一样，余额 0、至少 50 点才能用。
-      aiCredits: { type: 'GOOGLE_ONE_AI', amount: 0, minimum: 50 },
+      // 重置卡（3.0.1）：Google 的接口还没开放，和 src/antigravity.js 的 resetCreditsOf 一样。
+      resetCredits: { availableCount: 0, credits: [], unavailableReason: 'not_released' },
       limitReached: false,
       primaryWindow: { usedPercent: 24, remainingPercent: 76, resetAt: agFiveResetAt, group: 'Claude/GPT' },
       secondaryWindow: { usedPercent: 41, remainingPercent: 59, resetAt: geminiWeekResetAt, group: 'Gemini' },
@@ -611,6 +612,14 @@ function main() {
     glmUsage: base.glmUsage,
     qwenUsage: base.qwenUsage
   };
+  // 型号配色登记表（3.0.1）：和主进程一样，把三家的型号按天登记一遍，同一张表挂到三份活动数据上。
+  const registry = emptyRegistry();
+  for (const slice of [state.tokenActivity, state.claudeActivity, state.antigravityActivity]) {
+    const data = slice.data;
+    syncRegistry(registry, candidatesFromActivityDays([...(data.history?.days || []), ...data.days]), { today: new Date(now) });
+  }
+  const book = registryBook(registry);
+  for (const slice of [state.tokenActivity, state.claudeActivity, state.antigravityActivity]) slice.data.modelColors = book;
   // 一周曲线用整点采样那一份（qa-render 会把所有采样平移到“现在”）。
   state.usageHistoryWeek = Object.fromEntries(Object.entries(state.usageHistory)
     .map(([provider, samples]) => [provider, samples.filter((sample, index) => index % 6 === 0 || sample.t < now - DAY_MS)]));

@@ -1255,50 +1255,29 @@ html[data-appearance="dark"] body.apple-theme .trend-range-button.active { backg
 html[data-appearance="dark"] body.apple-theme.light-theme .provider-option.active[data-provider] { color: var(--accent-thumb-text, var(--a-label)); }
 
 /* ---- Token 活动：7 天 / 30 天切换和 7 天直方图（1.1.0） ---- */
-/* 模型配色（3.0.0）：每个型号一种颜色。各家最强的型号用这一家的代表色，和平台切换的主题色一致
-   （GPT 蓝、Claude 橙、Google 绿）；其余型号按用量依次取 p1–p8 八个区分色（紫、粉、琥珀、青、棕、靛、红、灰蓝），
-   有意避开这三种代表色；没记型号的用量是中性灰。分号规则在 src/mobile/token-week.js。 */
+/* 模型配色（3.0.0 起每个型号一种颜色；3.0.1 起按「家族色系」，用户从三个方案里选的方案 C）：
+   各家当前最强的型号用这一家的代表色，和平台切换的主题色一致（GPT 蓝、Claude 橙、Google 绿）；同一家的其他型号用
+   这一家色相的深浅变化（类名 .series-<家族>-<号>，例如 .series-claude-0），认不出是哪家的用紫色系（.series-misc-<号>）。
+   号由主进程的登记表发（src/model-colors.js），一个型号一个号、发了不改，所有面板里同一型号同一色、型号之间不重复。
+   深浅色的色值不写在这里：src/mobile/cards.js 用到哪个号就把它的浅色、深色插成样式规则（颜色在 src/mobile/token-week.js 的 shadeColor）。
+   这里只有代表色和没记型号的中性灰，手机 src/mobile/app.css 用同一套。 */
 body.apple-theme {
   --series-gpt: #007aff;
   --series-claude: #d97757;
   --series-google: #34c759;
-  --series-p1: #8e5cd9;
-  --series-p2: #e0457b;
-  --series-p3: #d29a00;
-  --series-p4: #0fa3b8;
-  --series-p5: #a2703f;
-  --series-p6: #5b5fe0;
-  --series-p7: #d63b3b;
-  --series-p8: #7a8699;
   --series-other: #c7c7cc;
 }
 html[data-appearance="dark"] body.apple-theme {
   --series-gpt: #0a84ff;
   --series-claude: #d9734f;
   --series-google: #24a948;
-  --series-p1: #a97ff2;
-  --series-p2: #f0628f;
-  --series-p3: #e6b422;
-  --series-p4: #33c2d6;
-  --series-p5: #c08a5a;
-  --series-p6: #8286f5;
-  --series-p7: #ef5f5f;
-  --series-p8: #9aa5b6;
   --series-other: #636366;
 }
 .series-gpt { --series-color: var(--series-gpt); }
 .series-claude { --series-color: var(--series-claude); }
 .series-google { --series-color: var(--series-google); }
-.series-p1 { --series-color: var(--series-p1); }
-.series-p2 { --series-color: var(--series-p2); }
-.series-p3 { --series-color: var(--series-p3); }
-.series-p4 { --series-color: var(--series-p4); }
-.series-p5 { --series-color: var(--series-p5); }
-.series-p6 { --series-color: var(--series-p6); }
-.series-p7 { --series-color: var(--series-p7); }
-.series-p8 { --series-color: var(--series-p8); }
 .series-other { --series-color: var(--series-other); }
-.chart-tooltip-model-dot:is(.series-gpt, .series-claude, .series-google, .series-p1, .series-p2, .series-p3, .series-p4, .series-p5, .series-p6, .series-p7, .series-p8, .series-other) { background: var(--series-color); }
+.chart-tooltip-model-dot[class*="series-"] { background: var(--series-color); }
 
 body.apple-theme .token-head > #tokenUpdated { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 切换按钮比标题文字高，用负边距让它不撑高标题行：30 天视图要和加按钮之前一样高 */
@@ -1405,7 +1384,8 @@ body.apple-theme .token-week-bar {
   transform-origin: 50% 100%;
   display: flex;
   flex-direction: column-reverse;
-  gap: 2px;
+  /* 3.0.1：段间空隙从 2px 拉开到 3px（用户要的「略微拉开一点点」） */
+  gap: 3px;
   /* 柱宽和柱间空隙差不多（约 24px 对 21px） */
   width: min(24px, 60%);
   min-height: 0;
@@ -1415,9 +1395,10 @@ body.apple-theme .token-week-seg {
   flex: 1 1 0;
   /* 占比很小的模型也留 2px，不至于和段间空隙混成一条细线 */
   min-height: 2px;
+  /* 3.0.1：每一段四角都是 2px 小圆角（用户看过方案预览后要的样子）；1.1.1 起柱顶不做大圆角，这里也只是小圆角 */
+  border-radius: 2px;
   background: var(--series-color);
 }
-/* 1.1.1：柱顶不再做圆角，方头柱子和格子区的比例更协调 */
 body.apple-theme .token-week-day {
   display: block;
   flex: none;

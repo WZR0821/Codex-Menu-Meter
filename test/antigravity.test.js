@@ -79,18 +79,13 @@ test('paid tier: both groups have 5h windows, the other group folds into each ca
   assert.deepEqual(keys, ['five', 'week', 'extra:Claude/GPT · 5h']);
 });
 
-test('AI credits come from the user tier (local) or the paid tier (cloud); proto3 drops a zero balance', () => {
-  // 2026-11-30 本机 Google AI Pro：只有类型和最低用量，余额 0 被省掉了。
-  const local = normalizeAntigravityUsage(FREE_SUMMARY, {
+test('reset credits say the Google API is not open yet, and AI credits are no longer reported', () => {
+  // 3.0.1：Google 说有重置卡接口但还没开放；套餐里的 AI 点数不是重置卡，不再放进状态。
+  const usage = normalizeAntigravityUsage(FREE_SUMMARY, {
     userStatus: { userTier: { name: 'Google AI Pro', availableCredits: [{ creditType: 'GOOGLE_ONE_AI', minimumCreditAmountForUsage: '50' }] } }
   });
-  assert.deepEqual(local.aiCredits, { type: 'GOOGLE_ONE_AI', amount: 0, minimum: 50 });
-  const cloud = normalizeAntigravityUsage(FREE_SUMMARY, {
-    paidTier: { name: 'Google AI Pro', availableCredits: [{ creditType: 'GOOGLE_ONE_AI', creditAmount: '1200', minimumCreditAmountForUsage: '50' }] }
-  });
-  assert.deepEqual(cloud.aiCredits, { type: 'GOOGLE_ONE_AI', amount: 1200, minimum: 50 });
-  // 免费档或旧版没有这个列表：不显示 AI 点数那一块。
-  assert.equal(normalizeAntigravityUsage(FREE_SUMMARY, STATUS).aiCredits, null);
+  assert.deepEqual(usage.resetCredits, { availableCount: 0, credits: [], unavailableReason: 'not_released' });
+  assert.equal('aiCredits' in usage, false);
 });
 
 test('quota summary without groups is rejected', () => {
