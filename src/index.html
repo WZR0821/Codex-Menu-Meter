@@ -35,6 +35,10 @@
               <span>▥</span>
               <strong id="tabUsageLabel">用量</strong>
             </button>
+            <button class="tab-button" type="button" role="tab" aria-selected="false" data-tab="reset">
+              <span>↻</span>
+              <strong id="tabResetLabel">重置</strong>
+            </button>
             <button class="tab-button" type="button" role="tab" aria-selected="false" data-tab="radar">
               <span>⌁</span>
               <strong id="tabRadarLabel">雷达</strong>
@@ -84,10 +88,6 @@
           <button class="radar-subtab" type="button" role="tab" aria-selected="false" data-radar-view="quota">
             <span>⌁</span>
             <strong id="radarTabQuota">额度</strong>
-          </button>
-          <button class="radar-subtab" type="button" role="tab" aria-selected="false" data-radar-view="reset">
-            <span>↻</span>
-            <strong id="radarTabReset">重置</strong>
           </button>
         </nav>
 
@@ -154,16 +154,17 @@
           </details>
         </section>
 
-        <section class="radar-view" id="radarResetView" data-radar-view="reset">
-          <section class="section">
-            <div class="section-head">
-              <h2 id="resetTitle">重置卡</h2>
-              <button class="link-button" id="openRadar" type="button">打开来源</button>
-            </div>
-            <div id="resetCards" class="reset-list"></div>
-          </section>
-        </section>
+      </section>
 
+      <!-- 3.0.0：重置从雷达里拆出来成为顶层页签。GPT、Claude、Google 都有，雷达只有 GPT 有。 -->
+      <section class="tab-panel" id="resetPanel">
+        <section class="section">
+          <div class="section-head">
+            <h2 id="resetTitle">重置</h2>
+            <button class="link-button" id="openRadar" type="button">打开来源</button>
+          </div>
+          <div id="resetCards" class="reset-list"></div>
+        </section>
       </section>
 
       <div id="chartTooltip" class="chart-tooltip" role="tooltip"></div>

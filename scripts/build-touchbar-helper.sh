@@ -30,7 +30,7 @@ fi
 
 SLICES=()
 for arch in x86_64 arm64; do
-  out="/tmp/codex-menu-meter-touchbar-$arch"
+  out="/tmp/glaudex-touchbar-$arch"
   swiftc -O -swift-version 5 -target "$arch-apple-macosx11.0" \
     native/touchbar-helper.swift -o "$out" \
     -framework AppKit \

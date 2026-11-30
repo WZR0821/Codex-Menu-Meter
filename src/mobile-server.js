@@ -113,6 +113,12 @@ function sanitizeUsageSlice(slice) {
       extraWindows: Array.isArray(data.extraWindows)
         ? data.extraWindows.map(sanitizeWindow).filter(Boolean)
         : [],
+      // Google 的 AI 点数（3.0.0），手机重置页用。
+      aiCredits: data.aiCredits ? {
+        type: data.aiCredits.type ? String(data.aiCredits.type).slice(0, 40) : null,
+        amount: safeNumber(data.aiCredits.amount) || 0,
+        minimum: safeNumber(data.aiCredits.minimum) || 0
+      } : null,
       resetCredits: data.resetCredits ? {
         availableCount: safeNumber(data.resetCredits.availableCount) || 0,
         error: data.resetCredits.error ? String(data.resetCredits.error) : null,
@@ -591,7 +597,7 @@ function createMobileManifest(accessToken = '') {
     ? `/mobile/?token=${encodeURIComponent(accessToken)}`
     : '/mobile/';
   return {
-    name: 'Codex Menu Meter Mobile',
+    name: 'Glaudex Mobile',
     short_name: 'AI 用量',
     description: 'Secure mobile view for GPT and Claude usage.',
     id: '/mobile/',
@@ -682,7 +688,7 @@ function createMobileServer({
     }
     if (request.method === 'GET' && await serveStatic(url, response)) return;
     if (request.method === 'GET' && url.pathname === '/health') {
-      sendJson(response, 200, { ok: true, service: 'Codex Menu Meter Mobile' });
+      sendJson(response, 200, { ok: true, service: 'Glaudex Mobile' });
       return;
     }
 

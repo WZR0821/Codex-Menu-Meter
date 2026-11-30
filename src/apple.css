@@ -103,7 +103,9 @@ body.apple-theme .provider-switch { height: 28px; min-height: 28px; }
 body.apple-theme .tabs { height: 26px; min-height: 26px; margin: 0; gap: 0; }
 /* 页签行：左边是窄的分段控件，右边是同步状态摘要；状态明细展开后排在这一行下面 */
 body.apple-theme .tabs-row { position: relative; min-width: 0; }
-body.apple-theme .tabs-row > .tabs { width: 156px; }
+/* 3.0.0：三段（用量 / 重置 / 雷达）每段 72px；两段（Claude、Google 没有雷达）和只有用量一段（附加平台）仍是 156px */
+body.apple-theme .tabs-row > .tabs { width: 216px; }
+body.apple-theme .panel.no-radar .tabs-row > .tabs { width: 156px; }
 body.apple-theme .tab-button > span { display: none; }
 body.apple-theme .radar-subtabs { height: 28px; min-height: 28px; gap: 0; }
 body.apple-theme.light-theme .panel[data-provider] .provider-switch .provider-thumb {
@@ -528,9 +530,9 @@ body.apple-theme.light-theme .panel[data-provider] .token-heatmap.compact .token
   font-variant-numeric: tabular-nums;
 }
 body.apple-theme.light-theme .panel[data-provider] .token-heatmap.compact .token-heatmap-cell[data-level="1"] { --heat-bg: rgba(var(--accent-rgb), 0.16); color: var(--a-label); }
-body.apple-theme.light-theme .panel[data-provider] .token-heatmap.compact .token-heatmap-cell[data-level="2"] { --heat-bg: rgba(var(--accent-rgb), 0.3); color: var(--a-label); }
-body.apple-theme.light-theme .panel[data-provider] .token-heatmap.compact .token-heatmap-cell[data-level="3"] { --heat-bg: rgba(var(--accent-rgb), 0.48); color: var(--a-label); }
-body.apple-theme.light-theme .panel[data-provider] .token-heatmap.compact .token-heatmap-cell[data-level="4"] { --heat-bg: rgba(var(--accent-rgb), 0.72); color: #ffffff; }
+body.apple-theme.light-theme .panel[data-provider] .token-heatmap.compact .token-heatmap-cell[data-level="2"] { --heat-bg: rgba(var(--accent-rgb), 0.34); color: var(--a-label); }
+body.apple-theme.light-theme .panel[data-provider] .token-heatmap.compact .token-heatmap-cell[data-level="3"] { --heat-bg: rgba(var(--accent-rgb), 0.54); color: var(--a-label); }
+body.apple-theme.light-theme .panel[data-provider] .token-heatmap.compact .token-heatmap-cell[data-level="4"] { --heat-bg: rgba(var(--accent-rgb), 0.78); color: #ffffff; }
 body.apple-theme.light-theme .panel[data-provider] .token-heatmap.compact .token-heatmap-cell[data-level="5"] { --heat-bg: rgb(var(--accent-rgb)); color: #ffffff; }
 body.apple-theme.light-theme .panel[data-provider] .token-heatmap.compact .token-heatmap-cell:is(:hover, .selected) {
   border: 0;
@@ -972,35 +974,48 @@ body.apple-theme {
   --a-status-warning: #c98a00;
   --a-status-serious: #e8590c;
 }
-body.apple-theme.light-theme .trend-legend {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-height: 22px;
-  margin-bottom: 2px;
+/* 3.0.0：图例竖排放在折线图右边，折线图让出位置变窄、按宽度等比变高（不再是固定 76px 高、两边留白）。
+   右边一列从上到下是「24 小时 / 7 天」切换和各条线的图例；下面的节奏文字仍占整行。
+   #usageTrend 和 .trend-card 用 display: contents，让折线图和节奏文字直接排进这张网格，DOM 结构和事件不变。 */
+body.apple-theme .trend-section > .disclosure-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "chart legend"
+    "lines lines";
+  column-gap: 12px;
+  align-items: start;
 }
+body.apple-theme .trend-section #usageTrend,
+body.apple-theme .trend-section .trend-card { display: contents; }
+body.apple-theme .trend-section .trend-card > :is(svg, .trend-empty-state) { grid-area: chart; min-width: 0; }
+body.apple-theme .trend-section .trend-card > svg { width: 100%; height: auto; margin-top: 2px; }
+body.apple-theme .trend-section .trend-card > .trend-lines { grid-area: lines; }
+body.apple-theme.light-theme .trend-legend {
+  grid-area: legend;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  max-width: 128px;
+  margin: 0;
+}
+body.apple-theme .trend-legend > .trend-range { order: -1; }
 body.apple-theme .trend-legend-items {
   display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  overflow: hidden;
-}
-/* Antigravity 付费档有四条额度曲线（Gemini 与 Claude/GPT 各两条），允许图例自然换行以免截断。 */
-body.apple-theme.light-theme .panel[data-provider="antigravity"] .trend-legend {
+  flex-direction: column;
   align-items: flex-start;
-  gap: 6px;
-}
-body.apple-theme .panel[data-provider="antigravity"] .trend-legend-items {
-  flex-wrap: wrap;
-  gap: 2px 7px;
-  overflow: visible;
-  padding-top: 2px;
-}
-body.apple-theme .panel[data-provider="antigravity"] .trend-legend-item {
   gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+body.apple-theme .trend-legend-item {
+  gap: 5px;
+  max-width: 100%;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 body.apple-theme.light-theme .trend-dot-scoped { background: var(--a-series-scoped); box-shadow: none; }
 body.apple-theme.light-theme .trend-dot-scoped-five { background: var(--a-series-scoped-five); box-shadow: none; }
@@ -1240,26 +1255,50 @@ html[data-appearance="dark"] body.apple-theme .trend-range-button.active { backg
 html[data-appearance="dark"] body.apple-theme.light-theme .provider-option.active[data-provider] { color: var(--accent-thumb-text, var(--a-label)); }
 
 /* ---- Token 活动：7 天 / 30 天切换和 7 天直方图（1.1.0） ---- */
-/* 模型配色用 dataviz 校验器过检的前三个分类色，加一档中性灰作「其他」：
-   浅色卡片 #ffffff 上相邻色盲 ΔE ≥ 9.2、正常视力 ΔE ≥ 21.7；深色卡片 #2c2c2e 上 ≥ 9.4 / 17.8。
-   青绿和灰在浅色下对比度不足 3:1，靠图例文字和悬停提示补足。 */
+/* 模型配色（3.0.0）：每个型号一种颜色。各家最强的型号用这一家的代表色，和平台切换的主题色一致
+   （GPT 蓝、Claude 橙、Google 绿）；其余型号按用量依次取 p1–p8 八个区分色（紫、粉、琥珀、青、棕、靛、红、灰蓝），
+   有意避开这三种代表色；没记型号的用量是中性灰。分号规则在 src/mobile/token-week.js。 */
 body.apple-theme {
-  --series-1: #2a78d6;
-  --series-2: #eb6834;
-  --series-3: #1baf7a;
+  --series-gpt: #007aff;
+  --series-claude: #d97757;
+  --series-google: #34c759;
+  --series-p1: #8e5cd9;
+  --series-p2: #e0457b;
+  --series-p3: #d29a00;
+  --series-p4: #0fa3b8;
+  --series-p5: #a2703f;
+  --series-p6: #5b5fe0;
+  --series-p7: #d63b3b;
+  --series-p8: #7a8699;
   --series-other: #c7c7cc;
 }
 html[data-appearance="dark"] body.apple-theme {
-  --series-1: #3987e5;
-  --series-2: #d95926;
-  --series-3: #199e70;
+  --series-gpt: #0a84ff;
+  --series-claude: #d9734f;
+  --series-google: #24a948;
+  --series-p1: #a97ff2;
+  --series-p2: #f0628f;
+  --series-p3: #e6b422;
+  --series-p4: #33c2d6;
+  --series-p5: #c08a5a;
+  --series-p6: #8286f5;
+  --series-p7: #ef5f5f;
+  --series-p8: #9aa5b6;
   --series-other: #636366;
 }
-.series-1 { --series-color: var(--series-1); }
-.series-2 { --series-color: var(--series-2); }
-.series-3 { --series-color: var(--series-3); }
+.series-gpt { --series-color: var(--series-gpt); }
+.series-claude { --series-color: var(--series-claude); }
+.series-google { --series-color: var(--series-google); }
+.series-p1 { --series-color: var(--series-p1); }
+.series-p2 { --series-color: var(--series-p2); }
+.series-p3 { --series-color: var(--series-p3); }
+.series-p4 { --series-color: var(--series-p4); }
+.series-p5 { --series-color: var(--series-p5); }
+.series-p6 { --series-color: var(--series-p6); }
+.series-p7 { --series-color: var(--series-p7); }
+.series-p8 { --series-color: var(--series-p8); }
 .series-other { --series-color: var(--series-other); }
-.chart-tooltip-model-dot:is(.series-1, .series-2, .series-3, .series-other) { background: var(--series-color); }
+.chart-tooltip-model-dot:is(.series-gpt, .series-claude, .series-google, .series-p1, .series-p2, .series-p3, .series-p4, .series-p5, .series-p6, .series-p7, .series-p8, .series-other) { background: var(--series-color); }
 
 body.apple-theme .token-head > #tokenUpdated { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 切换按钮比标题文字高，用负边距让它不撑高标题行：30 天视图要和加按钮之前一样高 */
@@ -1305,20 +1344,19 @@ body.apple-theme .token-range-stage > .token-heatmap-wrap { margin-top: 0; }
 body.apple-theme .token-range-stage.is-week > .token-heatmap-wrap { visibility: hidden; }
 /* 1.1.1：整张图往上提 6px，用掉格子区上方那段空白；区域总大小不变，柱子更高 */
 body.apple-theme .token-week { display: flex; flex-direction: column; margin-top: -6px; overflow: hidden; }
+/* 3.0.0：图例列出每个型号的全名，一行放不下就换行，柱区跟着让出高度（卡片尺寸不变） */
 body.apple-theme .token-week-legend {
   display: flex;
   flex: none;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
-  height: 14px;
+  gap: 2px 12px;
   margin-bottom: 4px;
-  overflow: hidden;
-  white-space: nowrap;
+  line-height: 14px;
   font-size: 11px;
   color: var(--a-label-2);
 }
-body.apple-theme .token-week-key { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
-body.apple-theme .token-week-key > span { overflow: hidden; text-overflow: ellipsis; }
+body.apple-theme .token-week-key { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 body.apple-theme .token-series-dot {
   flex: none;
   width: 8px;

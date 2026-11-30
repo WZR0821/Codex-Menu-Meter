@@ -50,9 +50,9 @@ jobs:
         run: ./node_modules/.bin/electron-builder --mac --dir --arm64 --publish never --config.directories.output="$RUNNER_TEMP/cmm-build"
       - name: Verify bundle
         run: |
-          APP="$RUNNER_TEMP/cmm-build/mac-arm64/Codex Menu Meter.app"
+          APP="$RUNNER_TEMP/cmm-build/mac-arm64/Glaudex.app"
           xattr -cr "$APP"
           codesign --verify --deep --strict "$APP"
           test -f "$APP/Contents/Resources/app.asar"
       - name: Smoke test
-        run: bash scripts/smoke-test.sh "$RUNNER_TEMP/cmm-build/mac-arm64/Codex Menu Meter.app"
+        run: bash scripts/smoke-test.sh "$RUNNER_TEMP/cmm-build/mac-arm64/Glaudex.app"

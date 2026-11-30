@@ -3,7 +3,7 @@ const fs = require('fs/promises');
 const path = require('path');
 const qrcode = require('qrcode-generator');
 
-const outputPath = path.resolve(process.argv[2] || '/tmp/codex-menu-meter-settings-qa.png');
+const outputPath = path.resolve(process.argv[2] || '/tmp/glaudex-settings-qa.png');
 let settings = {
   language: 'zh-CN',
   openAtLogin: true,
@@ -53,8 +53,8 @@ let settings = {
   // CMM_QA_UPDATE=available：模拟 GitHub 上有更新的版本。
   priceTable: { enabled: true, source: 'litellm', asOf: '2026-11-23', models: 135, checkedAt: 1795400000000, error: null },
   update: process.env.CMM_QA_UPDATE === 'available'
-    ? { enabled: true, current: require('../package.json').version, status: 'ready', error: null, checkedAt: 1795400000000, latest: { version: '9.9.9', url: 'https://github.com/WZR0821/Codex-Menu-Meter/releases/latest' }, available: true }
-    : { enabled: true, current: require('../package.json').version, status: 'ready', error: null, checkedAt: 1795400000000, latest: { version: require('../package.json').version, url: 'https://github.com/WZR0821/Codex-Menu-Meter/releases/latest' }, available: false }
+    ? { enabled: true, current: require('../package.json').version, status: 'ready', error: null, checkedAt: 1795400000000, latest: { version: '9.9.9', url: 'https://github.com/WZR0821/Glaudex/releases/latest' }, available: true }
+    : { enabled: true, current: require('../package.json').version, status: 'ready', error: null, checkedAt: 1795400000000, latest: { version: require('../package.json').version, url: 'https://github.com/WZR0821/Glaudex/releases/latest' }, available: false }
 };
 
 app.disableHardwareAcceleration();

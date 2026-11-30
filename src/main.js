@@ -72,8 +72,61 @@ const {
 
 const execFileAsync = promisify(execFile);
 
+// 3.0.0 改名 Glaudex：数据目录跟着 package.json 的 name，从 ~/Library/Application Support/codex-menu-meter
+// 变成 …/glaudex。新名字第一次启动时把旧目录里的东西整个搬过来（设置、额度历史、Token 存档、手机配对、
+// 面板里记住的切换状态都在里面），新目录里已有设置就不动。旧版还开着（旧目录的单实例锁指向活着的进程）时不搬。
+// 必须在第一次 app.getPath('userData') 取路径、建文件之前跑完，所以放在最前面、用同步 fs。
+const LEGACY_USER_DATA_NAME = 'codex-menu-meter';
+let migratedLegacyUserData = false;
+
+function legacyInstanceRunning(legacyDir) {
+  try {
+    const target = require('fs').readlinkSync(path.join(legacyDir, 'SingletonLock'));
+    const pid = Number(String(target).split('-').pop());
+    if (!Number.isInteger(pid) || pid <= 0) return false;
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function migrateLegacyUserData() {
+  const fsSync = require('fs');
+  try {
+    const target = app.getPath('userData');
+    const legacy = path.join(app.getPath('appData'), LEGACY_USER_DATA_NAME);
+    if (path.resolve(target) === path.resolve(legacy)) return;
+    // 上一次已经逐项搬空、只剩空文件夹的，顺手删掉（rmdirSync 只删空目录）。
+    if (fsSync.existsSync(legacy) && fsSync.readdirSync(legacy).length === 0) {
+      fsSync.rmdirSync(legacy);
+      return;
+    }
+    if (!fsSync.existsSync(path.join(legacy, 'settings.json'))) return;
+    if (fsSync.existsSync(path.join(target, 'settings.json'))) return;
+    if (legacyInstanceRunning(legacy)) return;
+    if (!fsSync.existsSync(target)) {
+      fsSync.renameSync(legacy, target);
+    } else {
+      // 新目录已经被 Electron 先建出来了：逐项搬，新目录里已有的同名项保留。
+      for (const entry of fsSync.readdirSync(legacy)) {
+        if (entry.startsWith('Singleton')) continue;
+        const to = path.join(target, entry);
+        if (!fsSync.existsSync(to)) fsSync.renameSync(path.join(legacy, entry), to);
+      }
+      // 实测（2026-11-30）新目录总是先被 Electron 建出来，所以走的是这条路；搬空了就把旧文件夹删掉。
+      if (fsSync.readdirSync(legacy).length === 0) fsSync.rmdirSync(legacy);
+    }
+    migratedLegacyUserData = true;
+  } catch (error) {
+    console.warn('[userData] could not move the pre-3.0.0 data folder:', error?.message || error);
+  }
+}
+
 if (process.env.CMM_USER_DATA_DIR) {
   app.setPath('userData', process.env.CMM_USER_DATA_DIR);
+} else {
+  migrateLegacyUserData();
 }
 
 const CHATGPT_BASE_URL = 'https://chatgpt.com/backend-api';
@@ -141,6 +194,7 @@ const TAILSCALE_DOWNLOAD_URL = 'https://tailscale.com/download/mac';
 // Public builds require an explicitly configured service. Existing saved settings
 // still take precedence, so upgrading does not disconnect paired devices.
 const DEFAULT_CLOUD_SYNC_SERVER_URL = '';
+// 钥匙串条目名沿用改名前的写法（3.0.0 改名 Glaudex 时有意不动）：改了就读不到已经存好的同步密钥和 API Key。
 const CLOUD_SYNC_KEYCHAIN_SERVICE = 'Codex Menu Meter Cloud Sync';
 const CLOUD_SYNC_PUSH_DELAY_MS = 1800;
 const CLOUD_SYNC_RETRY_MS = 5 * 60_000;
@@ -478,7 +532,7 @@ function logUsageEvent(message) {
 function createTray() {
   tray = new Tray(createTransparentTrayImage());
   tray.setTitle('GPT 5h：--  周：--');
-  tray.setToolTip('Codex Menu Meter');
+  tray.setToolTip('Glaudex');
   tray.setIgnoreDoubleClickEvents(true);
   tray.on('mouse-down', (event) => handleTrayActivation(event, { pointerDown: true }));
   tray.on('click', handleTrayActivation);
@@ -1681,7 +1735,7 @@ async function fetchJson(url, options = {}) {
       signal: controller.signal,
       headers: {
         Accept: 'application/json',
-        'User-Agent': `CodexMenuMeter/${app.getVersion()}`,
+        'User-Agent': `Glaudex/${app.getVersion()}`,
         ...(options.headers || {})
       }
     });
@@ -2254,7 +2308,7 @@ async function startClaudeReconnect() {
   const script = [
     '#!/bin/zsh',
     'clear',
-    `echo "Codex Menu Meter · ${tr('claudeReconnectShellTitle')}"`,
+    `echo "Glaudex · ${tr('claudeReconnectShellTitle')}"`,
     'echo',
     'if ! command -v claude >/dev/null 2>&1; then',
     `  echo "${tr('claudeReconnectShellMissing')}"`,
@@ -2589,7 +2643,7 @@ async function readClaudeActivity() {
 
 // ---- Google Antigravity（2.1.0）：额度读本机语言服务，Token 活动读本机会话库，细节见 src/antigravity.js ----
 const antigravityReader = createAntigravityActivityReader({
-  tmpDir: path.join(app.getPath('temp'), 'codex-menu-meter-antigravity')
+  tmpDir: path.join(app.getPath('temp'), 'glaudex-antigravity')
 });
 let antigravityEntriesSnapshot = { entries: null, scannedAt: 0 };
 let antigravityEntriesInflight = null;
@@ -3860,7 +3914,7 @@ async function sendWebhook(rawUrl, title, body) {
       signal: controller.signal,
       headers: {
         'Content-Type': 'application/json; charset=utf-8',
-        'User-Agent': `CodexMenuMeter/${app.getVersion()}`
+        'User-Agent': `Glaudex/${app.getVersion()}`
       },
       body: request.body
     });
@@ -3905,6 +3959,7 @@ function enabledExtraIds() {
 // 和云同步密钥一样经 /usr/bin/security 读写：条目的访问控制信任的是 security 本身，
 // 应用每次更新签名都会变，走这条路才不会每次升级都弹钥匙串授权框。
 const API_KEY_PROVIDER_IDS = OPTIONAL_PROVIDER_IDS.filter((id) => PROVIDER_BY_ID[id]?.apiKey);
+// 和 CLOUD_SYNC_KEYCHAIN_SERVICE 一样，改名后仍用旧名字，已存的 Kimi / GLM / Qwen Key 照常读得到。
 const API_KEY_KEYCHAIN_SERVICE = 'Codex Menu Meter API Key';
 const extraKeyStore = new Map();
 
@@ -3986,8 +4041,9 @@ async function setExtraApiKey(id, rawKey) {
 }
 
 // ---- 新版本提示（2.0.0，第 30 条）：查 GitHub Releases，只提示、不下载不安装 ----
-const UPDATE_RELEASES_URL = 'https://api.github.com/repos/WZR0821/Codex-Menu-Meter/releases/latest';
-const UPDATE_PAGE_PREFIX = 'https://github.com/WZR0821/Codex-Menu-Meter/';
+// 3.0.0 起仓库改名 WZR0821/Glaudex；旧地址 GitHub 会自动跳转，所以旧版本的更新检查也还能用。
+const UPDATE_RELEASES_URL = 'https://api.github.com/repos/WZR0821/Glaudex/releases/latest';
+const UPDATE_PAGE_PREFIX = 'https://github.com/WZR0821/Glaudex/';
 const UPDATE_CHECK_MS = 12 * 3600_000;
 const UPDATE_RETRY_MS = 3600_000;
 const STARTUP_CHECK_DELAY_MS = 45_000;
@@ -4109,7 +4165,7 @@ function diagnosticTime(ms) {
 async function buildDiagnostics() {
   const lines = [];
   const push = (text) => lines.push(redactDiagnostic(text));
-  push(`Codex Menu Meter ${app.getVersion()} · ${process.arch} · ${app.isPackaged ? 'packaged' : 'dev'}`);
+  push(`Glaudex ${app.getVersion()} · ${process.arch} · ${app.isPackaged ? 'packaged' : 'dev'}`);
   push(`Electron ${process.versions.electron} · Chromium ${process.versions.chrome} · Node ${process.versions.node}`);
   push(`macOS ${typeof process.getSystemVersion === 'function' ? process.getSystemVersion() : '?'} · Darwin ${os.release()}`);
   push(`Generated ${new Date().toISOString()} · language ${settings.language} · appearance ${settings.appearance}`);
@@ -4810,7 +4866,8 @@ function refreshProvider(provider) {
     return refreshExtraUsage(provider);
   }
   if (provider === 'claude') {
-    return Promise.all([refreshClaudeUsage(), refreshClaudeRadar(), refreshClaudeActivity()]);
+    // 3.0.0 起雷达只有 GPT 有：Claude 雷达站已停更，不再请求（refreshClaudeRadar 留着，站点恢复时可以接回来）。
+    return Promise.all([refreshClaudeUsage(), refreshClaudeActivity()]);
   }
   if (provider === 'antigravity') {
     return Promise.all([refreshAntigravityUsage(), refreshAntigravityActivity()]);
@@ -4856,7 +4913,7 @@ function refreshActivities() {
 function refreshAll() {
   const jobs = [refreshUsage(), refreshRadar(), refreshEnabledExtras(), refreshServiceStatuses()];
   if (isProviderEnabled('claude', settings.providerSettings)) {
-    jobs.push(refreshClaudeUsage(), refreshClaudeRadar());
+    jobs.push(refreshClaudeUsage());
   }
   if (isProviderEnabled('antigravity', settings.providerSettings)) jobs.push(refreshAntigravityUsage());
   jobs.push(...refreshActivities());
@@ -4872,7 +4929,7 @@ function refreshAllForRemote() {
     refreshEnabledExtras()
   ];
   if (isProviderEnabled('claude', settings.providerSettings)) {
-    jobs.push(refreshClaudeUsage(), refreshClaudeRadar(), refreshClaudeActivity());
+    jobs.push(refreshClaudeUsage(), refreshClaudeActivity());
   }
   if (isProviderEnabled('antigravity', settings.providerSettings)) {
     jobs.push(refreshAntigravityUsage(), refreshAntigravityActivity());
@@ -4884,6 +4941,8 @@ app.whenReady().then(async () => {
   nativeTheme.themeSource = 'light';
   await session.defaultSession.setProxy({ mode: 'system' });
   await loadSettings();
+  // 改名后第一次启动：开机启动项要按新的应用重新登记（旧的那项指向已经不在的 Codex Menu Meter.app）。
+  if (migratedLegacyUserData && settings.openAtLogin) applySystemSettings();
   await loadExtraApiKeys();
   applyAppearance();
   await loadAlertState();
@@ -4931,7 +4990,6 @@ app.whenReady().then(async () => {
   }, ANTIGRAVITY_USAGE_REFRESH_MS);
   radarTimer = setInterval(() => {
     refreshRadar();
-    if (isProviderEnabled('claude', settings.providerSettings)) refreshClaudeRadar();
   }, RADAR_REFRESH_MS);
   serviceStatusTimer = setInterval(() => {
     refreshServiceStatuses().catch(() => {});

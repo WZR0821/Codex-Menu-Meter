@@ -1,32 +1,35 @@
-# Codex Menu Meter
+# Glaudex
 
 > [!IMPORTANT]
-> **最新版 2.2.0 由 Gemini Neon + Claude Opus 5.5 完成。**
+> **最新版 3.0.0 由 Claude Opus 5.5 完成；2.2.0 由 Gemini Neon + Claude Opus 5.5 完成。**
+>
+> **3.0.0 起改名 Glaudex（原名 Codex Menu Meter）**：G 取自 GPT 和 Google，laude 取自 Claude，ex 取自 Codex。仓库地址也从 `WZR0821/Codex-Menu-Meter` 改成了 `WZR0821/Glaudex`，旧链接会自动跳转。
 
-<img src="assets/icon-source.png" width="128" alt="融合 Codex 终端与 Claude 星芒的新图标">
+<img src="assets/icon-source.png" width="128" alt="融合 Codex 终端与 Claude 星芒的图标">
 
-Codex Menu Meter 是一款 macOS 菜单栏小工具：查看 GPT（Codex）、Claude Code 与 Google（Antigravity）的剩余额度、重置时间和本地 Token 活动，以及 GPT / Claude 的模型雷达，支持 Touch Bar、手机查看和加密云同步。还可按需启用 Kimi / GLM Coding Plan 额度查询；Qwen 在当前版本中仅提供说明入口。
+Glaudex 是一款 macOS 菜单栏小工具：查看 GPT（Codex）、Claude Code 与 Google（Antigravity）的剩余额度、重置时间和本地 Token 活动，以及 GPT 的模型雷达，支持 Touch Bar、手机查看和加密云同步。还可按需启用 Kimi / GLM Coding Plan 额度查询；Qwen 在当前版本中仅提供说明入口。
 
 > [!TIP]
-> **2.2.0 加强了 Google Antigravity 支持：**
-> - **Antigravity 关着也能读额度**：开着时读本机语言服务；没开时用 Antigravity 保存在本机钥匙串里的登录信息，直接向 Google 读取，不经过任何第三方服务。
-> - **额度卡一键切换**：卡片右上角在 Antigravity（Gemini）和 GPT/Claude 两组额度之间切换，两张卡一起切，明细和额度去向也跟着换；Claude 的「一周」卡同样可以切到 Fable。
-> - **Antigravity 里用的 Claude / GPT 也计入 Token 活动**：例如在 Antigravity 里用 Opus 5.5，会出现在 7 天 / 30 天 / 1 年 / 周报里并折算费用；删掉或重来的对话不会再把当天存档里的型号抹掉。
-> - **Touch Bar 三栏**：Antigravity 5h、Antigravity 7d、GPT/Claude 7d；额度曲线最多四条线、不再断断续续。
+> **3.0.0 的变化：**
+> - **改名 Glaudex**：应用、安装包和仓库都换了新名字。从 Codex Menu Meter 升级时，设置、额度历史、Token 存档和手机配对会在第一次启动时自动搬过来。
+> - **页签改成「用量 / 重置 / 雷达」**：重置从雷达里拆出来，GPT、Claude、Google 都有；Google 的重置页列出两组额度共四个窗口的重置时间，以及 Google One 的 AI 点数。雷达只剩 GPT 有（Claude 的雷达站已停更）。
+> - **7 天直方图每个型号一种颜色**：图例写出每个型号的全名，不再截断，也没有「其他」；各家最强的型号用这一家的代表色（GPT 蓝、Claude 橙、Google 绿），其余型号用另外八种颜色区分。
+> - **30 天格子深浅更分明**：按这 30 天里的用量排名分五档，不会因为一两天特别忙就让其余日子几乎一样浅。
+> - **额度曲线的图例移到右边**：折线图变窄，曲线起伏更明显。
 >
-> 2.1.0 起 Google（Antigravity）和 GPT、Claude 并列为完整平台：剩余额度、重置倒计时、额度曲线、本地 Token 活动、提醒和手机页面都有，菜单栏简写 `GA`。
+> 2.2.0 加强了 Google Antigravity 支持（Antigravity 关着也能读额度、额度卡在 Antigravity 和 GPT/Claude 两组之间切换、Antigravity 里用的 Claude / GPT 计入 Token 活动、Touch Bar 三栏），2.1.0 起 Google（Antigravity）和 GPT、Claude 并列为完整平台。
 
 | 平台 | 当前版本 | 开发者 | 许可 |
 |---|---|---|---|
-| macOS（Intel / Apple Silicon） | 2.2.0 | Jerry Wong | [MIT](LICENSE) |
+| macOS（Intel / Apple Silicon） | 3.0.0 | Jerry Wong | [MIT](LICENSE) |
 
 ## 主要功能
 
 - 菜单栏实时显示当前平台的 5 小时 / 周剩余额度；切到 Claude 时标题带 `CC` 前缀，切到 Google 时带 `GA` 前缀。
-- 点开面板：额度卡（含同周期 Token 总量、读写量、缓存命中率）、近 24 小时 / 7 天额度曲线与触顶预估、Token 活动与折算 API 成本、雷达页的模型 IQ（GPT / Claude）。
+- 点开面板分「用量 / 重置 / 雷达」三页：用量页有额度卡（含同周期 Token 总量、读写量、缓存命中率）、Token 活动与折算 API 成本、近 24 小时 / 7 天额度曲线与触顶预估（图例在曲线右边）；重置页有重置卡（GPT / Claude）或 AI 点数（Google），以及每个额度窗口的重置时刻和倒计时；雷达页是 GPT 的模型 IQ 和额度雷达。
 - **Google Antigravity（2.1.0 新增，2.2.0 加强）**：额度卡按 Antigravity 自己的分组显示，默认是 Antigravity（Gemini）组，点卡片右上角切到 GPT/Claude 组，两张卡一起切；Antigravity 没开时在后台读取额度；套餐名、重置倒计时、额度曲线（两组最多四条线）、Token 活动（7 天 / 30 天 / 1 年 / 周报，含在 Antigravity 里用的 Claude / GPT 型号）、单日按小时分布、额度提醒、Touch Bar（三栏：Antigravity 5h / 7d、GPT/Claude 7d）和手机页面都和 GPT / Claude 一样。面板默认三栏：GPT（蓝）、Claude（橙）、Google（绿）。
 - 专项额度切换：Claude 的「一周」卡在 Claude 和 Fable 两个周限额之间切换，Google 的两张卡在 Antigravity 和 GPT/Claude 之间切换；切过去后明细里的 Token 和额度去向只算这一项对应的型号。没显示的那一项剩余不到 10% 时，切换按钮上有红点。
-- Token 活动：7 天（按模型分色的直方图）/ 30 天（日历格子）/ 1 年（每月用量连成的折线）/ 周报 一键切换，并显示和前一段同样长的时间相比的变化。周报列出上周一到周日最忙的一天、最常用的模型和项目、周额度最低剩多少和折算费用。单日明细里有按小时的用量分布，Claude 还标出当天每个 5 小时窗口用到了多少。用量按天存在本机，首次启动会在后台读一遍旧日志，补回以前的记录；Codex 压缩过的旧会话（`.jsonl.zst`）也计入统计。
+- Token 活动：7 天（按模型分色的直方图，每个型号一种颜色，各家最强的型号用代表色）/ 30 天（日历格子，按排名分五档深浅）/ 1 年（每月用量连成的折线）/ 周报 一键切换，并显示和前一段同样长的时间相比的变化。周报列出上周一到周日最忙的一天、最常用的模型和项目、周额度最低剩多少和折算费用。单日明细里有按小时的用量分布，Claude 还标出当天每个 5 小时窗口用到了多少。用量按天存在本机，首次启动会在后台读一遍旧日志，补回以前的记录；Codex 压缩过的旧会话（`.jsonl.zst`）也计入统计。
 - 额度去向：展开额度明细后，可以看本周额度大致花在了哪几个项目上（按 API 等价费用估算）。
 - 别的应用全屏时也能浮在最上层打开，不会把屏幕切回桌面。
 - 全局快捷键 ⌥⌘U 呼出 / 收起面板（设置中可关）；点击面板外部自动收起。
@@ -36,15 +39,19 @@ Codex Menu Meter 是一款 macOS 菜单栏小工具：查看 GPT（Codex）、Cl
 - 手机查看：同一局域网 / Tailscale 下的实时只读页面，或端到端加密的云同步（Mac 离线时也能看最后一次数据）。
 - 界面语言：中文 / English / 日本語；外观：浅色 / 深色 / 跟随系统。
 
-<img src="docs/screenshots/google-usage.png" width="260" alt="Google（Antigravity）用量面板：GPT/Claude 组的 5 小时额度和 Antigravity 组的一周额度，右上角可切换，近 7 天按模型分色"><img src="docs/screenshots/codex-usage.png" width="260" alt="GPT 用量面板：近 30 天日历"><img src="docs/screenshots/claude-usage.png" width="260" alt="Claude 用量面板：近 7 天按模型分色，一周卡右上角可切到 Fable">
+<img src="docs/screenshots/google-usage.png" width="260" alt="Google（Antigravity）用量面板：近 7 天每个型号一种颜色，Gemini 4 Neon 用 Google 绿、Opus 5.5 用 Claude 橙、GPT-OSS 用 GPT 蓝"><img src="docs/screenshots/codex-usage.png" width="260" alt="GPT 用量面板：近 30 天日历，按排名分五档深浅"><img src="docs/screenshots/claude-usage.png" width="260" alt="Claude 用量面板：近 7 天按模型分色，Fable 5.2 用 Claude 橙">
 
-<img src="docs/screenshots/google-switch.png" width="260" alt="Google 面板切到 GPT/Claude 组：两张卡、明细和本周额度去向都换成这一组的"><img src="docs/screenshots/codex-year.png" width="260" alt="GPT 近 1 年每月用量的折线，展开本周额度去向"><img src="docs/screenshots/claude-recap.png" width="260" alt="Claude 上周的周报，展开本周额度去向">
+<img src="docs/screenshots/google-reset.png" width="260" alt="Google 的重置页：AI 点数和两组额度窗口的重置时间"><img src="docs/screenshots/claude-trend.png" width="260" alt="Claude 额度曲线：图例在右边，曲线变窄"><img src="docs/screenshots/google-switch.png" width="260" alt="Google 面板切到 GPT/Claude 组：两张卡、明细和本周额度去向都换成这一组的">
+
+<img src="docs/screenshots/codex-year.png" width="260" alt="GPT 近 1 年每月用量的折线，展开本周额度去向"><img src="docs/screenshots/claude-recap.png" width="260" alt="Claude 上周的周报，展开本周额度去向">
 
 以上截图使用合成演示数据（`node scripts/make-demo-state.js` 生成），项目名、用量和费用都是编的。
 
 ## 下载与安装
 
-从 [GitHub Releases](https://github.com/WZR0821/Codex-Menu-Meter/releases/latest) 下载与你的 Mac 芯片对应的 DMG，打开后将应用拖入 Applications。已有用户覆盖安装会保留本机设置。
+从 [GitHub Releases](https://github.com/WZR0821/Glaudex/releases/latest) 下载与你的 Mac 芯片对应的 DMG，打开后将应用拖入 Applications。已有用户覆盖安装会保留本机设置。
+
+从 Codex Menu Meter（2.2.0 及以前）升级：先退出旧版，把 Glaudex 拖进 Applications，再删掉旧的 `Codex Menu Meter.app`。Glaudex 第一次启动时会把旧的数据目录 `~/Library/Application Support/codex-menu-meter` 搬到 `…/glaudex`，设置、额度历史、Token 存档和手机配对都保留；钥匙串里存的同步密钥和 API Key 照常读得到。开了开机启动的会自动换成新应用。因为应用标识变了，macOS 会重新询问一次通知和本地网络（手机查看用）权限。
 
 安装包是 ad-hoc 签名，没有经过 Apple 公证，首次打开需在「系统设置 → 隐私与安全性」里放行。
 
@@ -72,14 +79,15 @@ Codex Menu Meter 是一款 macOS 菜单栏小工具：查看 GPT（Codex）、Cl
   - 所有令牌只在内存里使用，不写进任何文件，也不改动 Antigravity 的钥匙串条目；返回内容里的账号邮箱和姓名既不使用也不保存。两条路都读不到时提示「Antigravity 没在运行」，面板保留上一次读到的额度。
 - **Google（Antigravity）Token 活动**：离线读取 `~/.gemini/antigravity/conversations` 里的会话库（SQLite，先复制到临时目录再读，不改动原文件），按每次回复去重，统计输入、缓存读写和输出。在 Antigravity 里用的 Claude / GPT 型号一起统计，有公开价格的照常折算；Gemini 型号目前不在价格表里，费用显示「未定价」，缓存命中率也不分色。
 - **按天存档**：近 30 天每次刷新都从日志重新统计；更早的日子从本机 `token-daily.json` 读取（最多保留 800 天），等价费用按当前价格表重新计算。存档按型号分别保留：日志里某个型号的记录被删掉（例如在 Antigravity 里删掉或重来一段对话），当天存档里的这部分不会被别的型号覆盖。
-- **雷达**：Codex 智力页读 `codexradar.com/data/codex-four-task-results.json`（四题众测正式分榜，满分 150），额度页读 `codexradar.com/current.json`；Claude 读 `claudecoderadar.com/data/claude-code-radar.json`。界面保留来源标注。
+- **雷达**（只有 GPT）：智力页读 `codexradar.com/data/codex-four-task-results.json`（四题众测正式分榜，满分 150），额度页读 `codexradar.com/current.json`。界面保留来源标注。Claude 的雷达站已停更，3.0.0 起不再请求。
+- **重置页**：GPT 的重置卡来自 `wham/rate-limit-reset-credits`，Claude 的来自官方用量接口；Google 的 AI 点数来自上面 Antigravity 那两条路里的套餐信息（`availableCredits`）。各额度窗口的重置时刻和用量页是同一份数据。
 - **Kimi Code**：`api.kimi.com/coding/v1/usages`（Coding Plan 专用 Key）。
 - **GLM Coding Plan**：`open.bigmodel.cn/api/monitor/usage/quota/limit`（国际站 `api.z.ai` 同路径，自动探测）。
 - **Qwen Coding Plan**：官方暂无额度查询接口，开启后只显示说明。
 - **价格表**：每天从 LiteLLM 的公开价格表（`raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json`）取一次，缓存在本机 `model-prices.json`，取不到时用内置价格。可在设置里关闭。
-- **新版本检查**：每 12 小时请求一次 `api.github.com/repos/WZR0821/Codex-Menu-Meter/releases/latest`，只读取最新版本号和下载页地址。可在设置里关闭。
+- **新版本检查**：每 12 小时请求一次 `api.github.com/repos/WZR0821/Glaudex/releases/latest`，只读取最新版本号和下载页地址。可在设置里关闭。
 
-Kimi / GLM 的 API Key 存在 macOS 钥匙串（服务名 `Codex Menu Meter API Key`；旧版本存在设置文件里的 Key，升级后首次启动时会自动搬进钥匙串），也可用环境变量 `KIMI_API_KEY`、`GLM_API_KEY` / `ZHIPU_API_KEY` 提供。额度曲线的采样存在本机 `usage-history.json`，保留 30 天。
+Kimi / GLM 的 API Key 存在 macOS 钥匙串（服务名 `Codex Menu Meter API Key`，改名后沿用旧名字，免得读不到已存的 Key；旧版本存在设置文件里的 Key，升级后首次启动时会自动搬进钥匙串），也可用环境变量 `KIMI_API_KEY`、`GLM_API_KEY` / `ZHIPU_API_KEY` 提供。额度曲线的采样存在本机 `usage-history.json`，保留 30 天。
 
 ### 加密云同步
 
@@ -124,7 +132,7 @@ npm test
 npm run qa:render     # 面板视觉 QA 截图
 npm run qa:settings   # 设置窗口视觉 QA
 npm run qa:panel      # 真正的 Electron / AppKit 窗口属性、重复开关与取消恢复检查
-bash scripts/smoke-test.sh "dist/mac/Codex Menu Meter.app"   # 冒烟测试：用单独的数据目录启动打包好的应用
+bash scripts/smoke-test.sh "dist/mac/Glaudex.app"            # 冒烟测试：用单独的数据目录启动打包好的应用
 node scripts/make-demo-state.js > /tmp/cmm-demo.json         # 生成截图用的合成演示数据
 ```
 
@@ -156,6 +164,7 @@ npm run qa:cloud
 
 ## 版本记录
 
+- **3.0.0**：**改名 Glaudex**（原名 Codex Menu Meter，仓库也改名为 `WZR0821/Glaudex`），升级时自动搬运旧数据目录；页签改成「用量 / 重置 / 雷达」，重置页 GPT、Claude、Google 都有（Google 显示四个额度窗口的重置时间和 AI 点数），雷达只剩 GPT；7 天直方图每个型号一种颜色、图例写全名不截断、去掉「其他」，各家最强型号用代表色；30 天格子按排名分五档深浅；额度曲线图例移到右边、折线图变窄。手机页面同步改了前三项。[发布记录](docs/RELEASE-3.0.0.md)
 - **2.2.0**：**Google Antigravity 支持加强**（由 Gemini Neon + Claude Opus 5.5 完成）：Antigravity 关着也能在后台读额度；额度卡在 Antigravity 和 GPT/Claude 两组之间一键切换（Claude 的一周卡同样可切到 Fable），切换后明细和额度去向只算对应型号；Antigravity 里用的 Claude / GPT 型号计入 Token 活动，删掉或重来的对话不再抹掉当天存档；Touch Bar 改为三栏；额度曲线最多四条线、不再断断续续，按小时分布标出两组的 5 小时窗口。发布前修了手机页面切换按钮点了报错、切到 Fable 后额度去向算错等多处问题。[发布记录](docs/RELEASE-2.2.0.md)
 - **2.1.0**：**新增 Google Antigravity 支持**：额度（Gemini 一周，Claude/GPT 组的 5 小时和一周）、重置倒计时、额度曲线、Token 活动（7 天 / 30 天 / 1 年 / 周报）、提醒、Touch Bar 和手机页面都和 GPT / Claude 一样，数据只从本机读取；面板默认三栏 GPT、Claude、Google，主题色分别为蓝、橙、绿，菜单栏简写 `GA`。另修了手机页面的五个问题：并入专项额度后「偏快」标记被挤没、英文和日文下 Token 活动标题被截断、换了访问密钥后只显示离线、型号名和金额写法与桌面不一致、页面标题不跟语言变。[发布记录](docs/RELEASE-2.1.0.md)
 - **2.0.0**：Codex 压缩会话计入统计；用量按天存档，新增 1 年折线、周报和环比，单日明细加按小时分布和 5 小时窗口；新增本周额度去向、重置卡到期提醒、周额度重置前提醒、新版本提示、LiteLLM 价格表自动更新和复制诊断信息；Kimi / GLM 的 API Key 改存钥匙串；缓存命中率改为 97% / 93% 分色；明细按钮悬停才显示，展开明细后面板宽度不变，GPT 和 Claude 一样高。[发布记录](docs/RELEASE-2.0.0.md)
@@ -163,9 +172,9 @@ npm run qa:cloud
 - **1.1.0**：Token 活动新增 7 天 / 30 天切换，7 天为按模型分色的直方图；Claude 的 Fable 周限额并进「一周」卡。[发布记录](docs/RELEASE-1.1.0.md)
 - **1.0.1**：修复全屏应用遮挡用量面板的问题。[发布记录](docs/RELEASE-1.0.1.md)
 - **1.0.0**：首次公开发布。[首发说明](docs/RELEASE-1.0.0.md)
-- **0.8.3 – 1.0.0 的开发历史**：已根据确认的本机快照补录 **2026 年 7 月 20 日至 11 月 17 日**的开发历史，共 **26 条提交、22 个版本**。日期采用日本时间，每条提交注明历史补录来源。详见 [开发时间线](docs/DEVELOPMENT-HISTORY.md) 与 [历史提交](https://github.com/WZR0821/Codex-Menu-Meter/commits/history/v1.0.0-20261117-225656/)。
+- **0.8.3 – 1.0.0 的开发历史**：已根据确认的本机快照补录 **2026 年 7 月 20 日至 11 月 17 日**的开发历史，共 **26 条提交、22 个版本**。日期采用日本时间，每条提交注明历史补录来源。详见 [开发时间线](docs/DEVELOPMENT-HISTORY.md) 与 [历史提交](https://github.com/WZR0821/Glaudex/commits/history/v1.0.0-20261117-225656/)。
 
-安装包见 [Releases](https://github.com/WZR0821/Codex-Menu-Meter/releases)。
+安装包见 [Releases](https://github.com/WZR0821/Glaudex/releases)。
 
 ## 已知限制
 
@@ -173,11 +182,11 @@ npm run qa:cloud
 - Qwen Coding Plan 官方暂无额度查询接口，只显示说明；Kimi / GLM 不提供本地 Token 活动和模型 IQ。
 - 公开版本不内置同步服务器地址，云同步需要自行部署。
 - 1 年视图和周报只能统计本机还留着的日志，在别的电脑上用的、或已经删掉的会话补不回来。额度去向按本机日志的 API 等价费用估算，不含网页版和其他设备上的用量。周报里的周额度最低点和单日的 5 小时窗口来自应用开着时的额度采样，应用没开的时段没有记录。
-- Google（Antigravity）读的是 Antigravity 本机的内部接口、Google 的内部额度接口和会话库格式，都没有官方文档，Antigravity 或 Google 调整后可能读不到。免费档（Starter）和付费档（Google AI Pro）的真实数据都验证过。Antigravity 里删掉或重来的对话，用量记录会被 Antigravity 一起删掉，应用存档之前就被删的部分补不回来。Google 没有模型雷达。
+- Google（Antigravity）读的是 Antigravity 本机的内部接口、Google 的内部额度接口和会话库格式，都没有官方文档，Antigravity 或 Google 调整后可能读不到。免费档（Starter）和付费档（Google AI Pro）的真实数据都验证过。Antigravity 里删掉或重来的对话，用量记录会被 Antigravity 一起删掉，应用存档之前就被删的部分补不回来。Google 和 Claude 没有模型雷达。
 - 「跟随前台应用」不识别 Terminal / iTerm 内的具体标签页。
 - Apple Silicon 实机与多显示器组合还没有实机验证；真实手机 Safari、Touch Bar 硬件和开机启动没有做完整的实机回归。
 - 外部用量接口与雷达服务的可用性取决于对应服务。
 
 ## 许可与致谢
 
-Codex Menu Meter 自身的代码以 [MIT 许可证](LICENSE) 开源。本项目为独立第三方工具，与 OpenAI、Anthropic、Google 无隶属关系。图标融合 Codex 终端与 Claude 星芒元素，由内置图像生成工具制作，见 [图标来源](docs/ICON.md)。
+Glaudex（原名 Codex Menu Meter）自身的代码以 [MIT 许可证](LICENSE) 开源。本项目为独立第三方工具，与 OpenAI、Anthropic、Google 无隶属关系。图标融合 Codex 终端与 Claude 星芒元素，由内置图像生成工具制作，见 [图标来源](docs/ICON.md)。

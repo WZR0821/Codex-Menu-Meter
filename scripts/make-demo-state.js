@@ -26,7 +26,9 @@ const PRICES = {
   'claude-opus-5-5': [6.25, 0.5, 25],
   'claude-fable-5-2': [18.75, 1.5, 75],
   'claude-sonnet-5-5': [3.75, 0.3, 15],
-  'gemini-4-hydrogen': null // 未定价
+  'gemini-4-hydrogen': null, // 未定价
+  'gemini-4-neon': null,
+  'gpt-oss-120b': null
 };
 
 const PROFILES = {
@@ -67,9 +69,12 @@ const PROFILES = {
     outputShare: [0.008, 0.016],
     // 和 antigravity.js 的加权一致：未命中缓存的输入 1 倍、缓存读 0.1 倍、输出 6 倍
     weights: { uncached: 1, cached: 0.1, output: 6 },
+    // 3.0.0：近一个月混用几家型号，README 截图里能看到各家最强的型号用代表色（Neon 绿、Opus 橙、GPT-OSS 蓝）。
     models: (age) => (age > 90
       ? [['gemini-4-hydrogen', 1]]
-      : [['gemini-4-hydrogen', 0.74], ['claude-sonnet-5-5', 0.26]]),
+      : age > 30
+        ? [['gemini-4-hydrogen', 0.74], ['claude-sonnet-5-5', 0.26]]
+        : [['gemini-4-hydrogen', 0.44], ['gemini-4-neon', 0.24], ['claude-opus-5-5', 0.14], ['claude-sonnet-5-5', 0.12], ['gpt-oss-120b', 0.06]]),
     projects: [['landing-page', 4], ['notes-app', 3], ['data-pipeline', 2], ['blog', 1]],
     threads: 5,
     // 只统计这么多天：Antigravity 的本地记录比另外两家短
@@ -580,6 +585,8 @@ function main() {
     // Antigravity 免费档（Starter）的样子：Gemini 只有一周额度，Claude/GPT 有 5 小时和一周，后者并进「一周」卡。
     antigravityUsage: usage({
       planType: 'Starter',
+      // AI 点数（3.0.0 的重置页）：和 2026-11-30 本机真实返回一样，余额 0、至少 50 点才能用。
+      aiCredits: { type: 'GOOGLE_ONE_AI', amount: 0, minimum: 50 },
       limitReached: false,
       primaryWindow: { usedPercent: 24, remainingPercent: 76, resetAt: agFiveResetAt, group: 'Claude/GPT' },
       secondaryWindow: { usedPercent: 41, remainingPercent: 59, resetAt: geminiWeekResetAt, group: 'Gemini' },

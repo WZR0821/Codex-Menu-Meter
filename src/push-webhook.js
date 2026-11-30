@@ -20,7 +20,7 @@ function buildWebhookRequest(rawUrl, title, body, now = new Date()) {
     return {
       kind: 'bark',
       url: `${url.origin}/push`,
-      body: JSON.stringify({ device_key: decodeURIComponent(segments[0]), title, body, group: 'Codex Menu Meter' })
+      body: JSON.stringify({ device_key: decodeURIComponent(segments[0]), title, body, group: 'Glaudex' })
     };
   }
   if ((host === 'ntfy.sh' || host.startsWith('ntfy.')) && segments.length === 1) {
@@ -33,7 +33,7 @@ function buildWebhookRequest(rawUrl, title, body, now = new Date()) {
   return {
     kind: 'json',
     url: url.toString(),
-    body: JSON.stringify({ title, body, source: 'codex-menu-meter', at: now.toISOString() })
+    body: JSON.stringify({ title, body, source: 'glaudex', at: now.toISOString() })
   };
 }
 

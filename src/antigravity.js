@@ -285,6 +285,27 @@ function planLabelOf(status) {
   return name ? name.slice(0, 32) : null;
 }
 
+// AI 点数（3.0.0）：套餐里带的 Google One AI 点数，模型额度用完后官方客户端可以改用它接着用。
+// 本机语言服务在 GetUserStatus 的 userStatus.userTier.availableCredits，后台读取在 loadCodeAssist 的 paidTier.availableCredits，
+// 形如 [{ creditType: 'GOOGLE_ONE_AI', creditAmount: '120', minimumCreditAmountForUsage: '50' }]。
+// proto3 的 JSON 会省略 0，所以没有 creditAmount 就是 0 点；整个列表都没有时返回 null（界面不显示这一块）。
+function aiCreditsOf(status) {
+  const tiers = [status?.userStatus?.userTier, status?.paidTier, status?.currentTier];
+  const list = tiers.map((tier) => tier?.availableCredits).find(Array.isArray);
+  if (!list || !list.length) return null;
+  const entry = list.find((item) => /google_one_ai/i.test(String(item?.creditType || ''))) || list[0];
+  if (!entry || typeof entry !== 'object') return null;
+  const number = (value) => {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+  };
+  return {
+    type: String(entry.creditType || '').slice(0, 40) || null,
+    amount: number(entry.creditAmount ?? entry.amount),
+    minimum: number(entry.minimumCreditAmountForUsage ?? entry.minimumUsableCreditAmount)
+  };
+}
+
 // 映射到 GPT / Claude 的两张卡：
 //   「一周」卡：默认显示 Gemini 的一周；另一组的一周放进 extraWindows（fold: 'week'），
 //     卡片右上角的切换按钮在两组之间切（2.2.0 起，和 Claude 的 Fable 同一套）。
@@ -342,6 +363,7 @@ function normalizeAntigravityUsage(summary, status = null) {
   }
   return {
     planType: planLabelOf(status),
+    aiCredits: aiCreditsOf(status),
     limitReached: [primaryWindow, secondaryWindow, ...extraWindows].some((item) => item && item.usedPercent >= 100),
     primaryWindow,
     secondaryWindow,
@@ -1003,7 +1025,7 @@ async function fileSignature(file) {
 // 按文件签名缓存每个会话的解析结果；会话摘要库（项目目录）也一样缓存。
 function createAntigravityActivityReader({
   root = antigravityRoot(),
-  tmpDir = path.join(os.tmpdir(), 'codex-menu-meter-antigravity'),
+  tmpDir = path.join(os.tmpdir(), 'glaudex-antigravity'),
   sqlite = null
 } = {}) {
   const conversationCache = new Map();

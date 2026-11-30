@@ -222,7 +222,7 @@ test('the weekly report shows last Monday to Sunday from the main process and co
   assert.match(html, /class="token-recap" role="group" aria-label="上周回顾（周一至周日） · 11\/16–11\/22"/);
   assert.equal((html.match(/<div><dt>/g) || []).length, 5);
   assert.match(html, /最忙的一天<\/dt><dd><span class="recap-text">周四 11\/19 · 1,500 token/);
-  assert.match(html, /range-dot series-1" aria-hidden="true"><\/i><span>Opus 5\.5<\/span> <em>67%/);
+  assert.match(html, /range-dot series-p1" aria-hidden="true"><\/i><span>Opus 5\.5<\/span> <em>67%/);
   assert.match(html, /<span>Fable 5\.2<\/span> <em>20%/);
   assert.match(html, /<span>alpha<\/span> <em>60%<\/em><\/span><span class="recap-item"><span>beta<\/span> <em>30%/);
   assert.match(html, /剩 12% · 周六 21:10/);

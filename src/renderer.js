@@ -34,7 +34,8 @@ const els = {
   radarViews: [...document.querySelectorAll('.radar-view')],
   radarTabIntelligence: document.getElementById('radarTabIntelligence'),
   radarTabQuota: document.getElementById('radarTabQuota'),
-  radarTabReset: document.getElementById('radarTabReset'),
+  tabResetLabel: document.getElementById('tabResetLabel'),
+  resetPanel: document.getElementById('resetPanel'),
   recommendedTitle: document.getElementById('recommendedTitle'),
   recommendedModel: document.getElementById('recommendedModel'),
   recommendedMeta: document.getElementById('recommendedMeta'),
@@ -620,11 +621,11 @@ function setActiveTab(tab, {
   queuePanelHeightReport(changed ? { hold: PANEL_HEIGHT_SWITCH_HOLD_MS } : {});
 }
 
-// 雷达数据源下线时智力页没有内容可看，直接落在仍然有数据的「重置」页。
+// 雷达数据源下线时智力页没有内容可看，直接落在仍有本机数据的「额度」页（模型消耗）。
 function defaultRadarView(provider) {
   if (!currentState || provider !== currentState.provider) return 'intelligence';
   const radar = activeSlices(currentState).radar;
-  return radar?.status === 'error' && !radar.data ? 'reset' : 'intelligence';
+  return radar?.status === 'error' && !radar.data ? 'quota' : 'intelligence';
 }
 
 function setActiveRadarView(view, {
@@ -632,7 +633,7 @@ function setActiveRadarView(view, {
   animate = true,
   renderContent = true
 } = {}) {
-  const allowedViews = ['intelligence', 'quota', 'reset'];
+  const allowedViews = ['intelligence', 'quota'];
   const nextView = allowedViews.includes(view) ? view : 'intelligence';
   const changed = els.radarPanel?.dataset.radarView !== nextView;
   radarViewByProvider[provider] = nextView;
@@ -659,10 +660,6 @@ function renderRadarView(stateValue, view, provider = stateValue.provider || 'co
   const slices = activeSlices(stateValue);
   if (view === 'quota') {
     renderSection('quota', [slices.radar, slices.activity?.data], () => renderQuota(slices.radar, provider, slices.activity));
-    return;
-  }
-  if (view === 'reset') {
-    renderSection('reset', [slices.usage, slices.radar, Math.floor(Date.now() / 30_000)], () => renderResetCards(stateValue, provider));
     return;
   }
   renderSection('iq', [slices.radar, slices.service?.data, radarSortByProvider[provider], radarExpandedByProvider[provider], radarLatestByProvider[provider]], () => renderIq(slices.radar, provider));
@@ -706,11 +703,14 @@ function render(state) {
   const provider = state.provider || 'codex';
   const isExtra = EXTRA_PROVIDER_IDS.includes(provider);
   const noRadar = !hasRadar(provider);
+  const noReset = !hasReset(provider);
   els.panel.classList.toggle('extra-provider', isExtra);
   els.panel.classList.toggle('no-radar', noRadar);
+  els.panel.classList.toggle('no-reset', noReset);
+  const activeTab = els.panel.dataset.activeTab;
   if (previousProvider && previousProvider !== provider) {
     setActiveTab('usage', { provider, animate: false, renderContent: false });
-  } else if (noRadar && els.panel.dataset.activeTab === 'radar') {
+  } else if ((noRadar && activeTab === 'radar') || (noReset && activeTab === 'reset')) {
     setActiveTab('usage', { provider, animate: false, renderContent: false });
   }
   syncProviderUi(provider);
@@ -738,6 +738,10 @@ function renderVisibleContent(stateValue, tab, providedSlices = null) {
     if (!isExtra) renderSection('tokens', [slices.activity, activeTokenDay, activeTokenBucket[tokenRange], formatIsoDate(new Date()), tokenRange], () => renderTokenActivity(slices.activity));
     return;
   }
+  if (tab === 'reset') {
+    if (hasReset(provider)) renderSection('reset', [slices.usage, Math.floor(Date.now() / 30_000)], () => renderResetCards(stateValue, provider));
+    return;
+  }
   if (hasRadar(provider)) {
     const view = radarViewByProvider[provider] || 'intelligence';
     setActiveRadarView(view, {
@@ -754,8 +758,9 @@ function renderVisibleContent(stateValue, tab, providedSlices = null) {
 const PACE = window.CMM_PACE;
 // 直方图的分组、分段和型号写法在 src/mobile/token-week.js，手机页共用同一份。
 const TOKEN_WEEK = window.CMM_TOKEN_WEEK;
-const TREND_W = 372;
-const TREND_H = 92;
+// 3.0.0：图例挪到折线图右边，图宽约 232pt；SVG 按宽度等比缩放，viewBox 宽度和实际宽度接近，字号和线宽不走样。
+const TREND_W = 232;
+const TREND_H = 100;
 const TREND_PLOT = Object.freeze({ left: 34, right: 7, top: 11, bottom: 19 });
 // 24 小时看 5 小时窗口的锯齿，7 天看周窗口的走势；7 天视图是按小时压缩过的样本。
 const TREND_RANGES = Object.freeze({
@@ -1182,7 +1187,7 @@ function applyStaticText() {
   if (els.tabRadarLabel) els.tabRadarLabel.textContent = T('tabRadar');
   if (els.radarTabIntelligence) els.radarTabIntelligence.textContent = T('radarSubtabIntelligence');
   if (els.radarTabQuota) els.radarTabQuota.textContent = T('radarSubtabQuota');
-  if (els.radarTabReset) els.radarTabReset.textContent = T('radarSubtabReset');
+  if (els.tabResetLabel) els.tabResetLabel.textContent = T('tabReset');
   if (els.recommendedTitle) els.recommendedTitle.textContent = T('recommendedModel');
   if (els.iqDegradeTitle) els.iqDegradeTitle.textContent = T('degradationAlert');
   if (els.modelUsageTitle) els.modelUsageTitle.textContent = T('modelUsageTitle');
@@ -1191,7 +1196,7 @@ function applyStaticText() {
   if (els.trendTitle) els.trendTitle.textContent = T('trendTitle');
   if (els.iqTitle) els.iqTitle.textContent = T('iqModelsTitle');
   if (els.quotaRadarTitle) els.quotaRadarTitle.textContent = T('quotaRadarTitle');
-  if (els.openRadar) els.openRadar.textContent = T(currentProviderKey() === 'claude' ? 'openOfficialUsage' : 'openSource');
+  syncResetSourceButton(currentProviderKey());
   const sortLabels = {
     iq: 'iqSortIq',
     value: 'iqSortValue',
@@ -1279,9 +1284,24 @@ els.statusLine?.addEventListener('click', (event) => {
   window.codexMeter.openExternal(link.dataset.openUrl);
 });
 
-// 雷达页签（IQ、额度雷达、重置卡）只有 GPT 和 Claude 有数据源；Antigravity 和附加平台只有用量页。
+// 3.0.0 起页签是「用量 / 重置 / 雷达」。雷达（IQ、额度雷达）只有 GPT 有：Claude 的雷达站已停更。
+// 重置页（重置卡或 AI 点数，加上各额度窗口的重置时间）GPT、Claude、Google 都有；附加平台只有用量页。
 function hasRadar(provider) {
-  return provider === 'codex' || provider === 'claude';
+  return provider === 'codex';
+}
+
+function hasReset(provider) {
+  return provider === 'codex' || provider === 'claude' || provider === 'antigravity';
+}
+
+// 重置页右上角的链接：GPT 打开 Codex 雷达站的来源页，Claude 打开官方用量页，Google 没有对应网页，不显示。
+function syncResetSourceButton(provider) {
+  if (!els.openRadar) return;
+  // 用 visibility 而不是 hidden：标题行高度和 GPT、Claude 一样，切平台时重置页不跳。
+  const none = provider === 'antigravity';
+  els.openRadar.style.visibility = none ? 'hidden' : '';
+  els.openRadar.toggleAttribute('inert', none);
+  els.openRadar.textContent = T(provider === 'claude' ? 'openOfficialUsage' : 'openSource');
 }
 
 // 额度来自官方客户端的平台：标题后注明「官方」，悬停说明来源。
@@ -2335,11 +2355,12 @@ function createTokenHeatmap(rawDays) {
     days.push(item);
   }
 
-  // 深浅只和窗口内可见天数比较，窗口外的历史峰值不该压平整张热力图。
-  const maxValue = Math.max(1, ...days.map((day) => (day.future ? 0 : Number(day.value) || 0)));
-  for (const day of days) {
-    day.level = day.future ? 0 : tokenHeatLevel(day.value, maxValue);
-  }
+  // 深浅只在窗口内可见的天里排名分五档（3.0.0，和手机同一个函数，见 token-week.js 的 heatLevels），
+  // 窗口外的历史峰值不参与；以前按占最高那天的比例分档，一两天特别忙时其余的天几乎一样浅。
+  const levels = TOKEN_WEEK.heatLevels(days.map((day) => (day.future ? 0 : Number(day.value) || 0)));
+  days.forEach((day, index) => {
+    day.level = levels[index];
+  });
 
   return {
     days,
@@ -2365,17 +2386,6 @@ function createTokenHeatmap(rawDays) {
   };
 }
 
-function tokenHeatLevel(tokens, maxTokens) {
-  const value = Number(tokens || 0);
-  if (value <= 0) return 0;
-  const ratio = value / Math.max(1, Number(maxTokens || 1));
-  if (ratio >= 0.8) return 5;
-  if (ratio >= 0.55) return 4;
-  if (ratio >= 0.32) return 3;
-  if (ratio >= 0.14) return 2;
-  return 1;
-}
-
 function startOfDay(date) {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate());
 }
@@ -2388,14 +2398,16 @@ function formatIsoDate(date) {
 }
 
 function renderResetCards(state, provider) {
-  if (els.resetTitle) els.resetTitle.textContent = T(provider === 'claude' ? 'resetTitleClaude' : 'resetTitleCodex');
-  if (els.openRadar) els.openRadar.textContent = T(provider === 'claude' ? 'openOfficialUsage' : 'openSource');
+  if (els.resetTitle) els.resetTitle.textContent = T('tabReset');
+  syncResetSourceButton(provider);
   const usageState = activeSlices(state).usage || {};
-  // 重置卡在最上面；下面是各额度窗口自动重置的时间，两块都来自官方接口。
+  // 最上面是能主动用的那块（GPT / Claude 的重置卡，Google 的 AI 点数）；下面是各额度窗口自动重置的时间，都来自官方接口。
+  // Claude 雷达站的校准说明不再放这里：雷达只剩 GPT 有。
   const blocks = [
-    resetCreditsTemplate(usageState.data?.resetCredits, provider),
-    resetScheduleTemplate(usageState, provider),
-    provider === 'claude' ? claudeNotesTemplate(state.claudeRadar?.data) : ''
+    provider === 'antigravity'
+      ? aiCreditsTemplate(usageState.data?.aiCredits)
+      : resetCreditsTemplate(usageState.data?.resetCredits, provider),
+    resetScheduleTemplate(usageState, provider)
   ];
   els.resetCards.innerHTML = blocks.filter(Boolean).join('');
 }
@@ -2405,18 +2417,20 @@ function resetScheduleTemplate(usageState, provider) {
   const usage = usageState.data;
   if (!usage) return emptyBlock(usageState.error || T('noUsageData'));
 
-  const rows = [];
-  if (usage.fiveHourUnlimited) rows.push({ title: T('label5h'), unlimited: true });
-  else if (usage.primaryWindow) rows.push({ title: T('label5h'), window: usage.primaryWindow, tone: 'five' });
-  // 只有存在专项周限额（例如 Fable）时，才需要把总的周限额标成「全部模型」来区分。
-  const weekTitle = usage.extraWindows?.length ? T('resetWindowWeekAll') : T('labelWeek');
-  if (usage.secondaryWindow) rows.push({ title: weekTitle, window: usage.secondaryWindow, tone: 'week' });
-  (usage.extraWindows || []).forEach((windowValue) => {
-    rows.push({ title: scopedWindowLabel(windowValue), window: windowValue, tone: 'week' });
-  });
+  const rows = provider === 'antigravity' ? antigravityResetRows(usage) : [];
+  if (provider !== 'antigravity') {
+    if (usage.fiveHourUnlimited) rows.push({ title: T('label5h'), unlimited: true });
+    else if (usage.primaryWindow) rows.push({ title: T('label5h'), window: usage.primaryWindow, tone: 'five' });
+    // 只有存在专项周限额（例如 Fable）时，才需要把总的周限额标成「全部模型」来区分。
+    const weekTitle = usage.extraWindows?.length ? T('resetWindowWeekAll') : T('labelWeek');
+    if (usage.secondaryWindow) rows.push({ title: weekTitle, window: usage.secondaryWindow, tone: 'week' });
+    (usage.extraWindows || []).forEach((windowValue) => {
+      rows.push({ title: scopedWindowLabel(windowValue), window: windowValue, tone: 'week' });
+    });
+  }
   if (!rows.length) return emptyBlock(T('windowUnavailable'));
 
-  const source = provider === 'claude' ? T('resetSourceClaude') : T('resetSourceCodex');
+  const source = T(provider === 'claude' ? 'resetSourceClaude' : provider === 'antigravity' ? 'resetSourceAntigravity' : 'resetSourceCodex');
   const updated = usageState.fetchedAt ? ` · ${T('updatedAt', { time: formatShortTime(usageState.fetchedAt) })}` : '';
   return `
     <div class="reset-timeline reset-schedule" aria-label="${escapeHtml(T('resetScheduleTitle'))}">
@@ -2424,6 +2438,55 @@ function resetScheduleTemplate(usageState, provider) {
     </div>
     <p class="reset-footnote">${escapeHtml(`${source}${updated}`)}</p>
   `;
+}
+
+// Google（Antigravity）的四个窗口：两组各有 5 小时和一周，按「Antigravity 5 小时、Antigravity 一周、GPT/Claude 5 小时、GPT/Claude 一周」排，
+// 标题注明分组（界面上 Gemini 组写 Antigravity）。只有一组时不注明。
+function antigravityResetRows(usage) {
+  const windows = [
+    usage.primaryWindow ? { ...usage.primaryWindow, fold: 'five' } : null,
+    usage.secondaryWindow ? { ...usage.secondaryWindow, fold: 'week' } : null,
+    ...(usage.extraWindows || []).filter((item) => item?.fold === 'five' || item?.fold === 'week')
+  ].filter(Boolean);
+  const groupOf = (item) => displayQuotaGroup(item.group || scopedWindowName(item), 'antigravity');
+  const order = (item) => (groupOf(item) === 'Antigravity' || !groupOf(item) ? 0 : 2) + (item.fold === 'five' ? 0 : 1);
+  return windows
+    .sort((left, right) => order(left) - order(right))
+    .map((item) => {
+      const base = item.fold === 'five' ? T('label5h') : T('labelWeek');
+      const group = groupOf(item);
+      return { title: group ? `${base} · ${group}` : base, window: item, tone: item.fold === 'five' ? 'five' : 'week' };
+    });
+}
+
+// Google 的 AI 点数：Antigravity 的模型额度用完后，可以改用 Google One 的 AI 点数接着用（官方客户端「Use AI credits」），
+// 作用和 GPT / Claude 的重置卡相近，所以放在重置页同一个位置。没读到（旧版 Antigravity 或接口没给）时整块不显示。
+function aiCreditsTemplate(credits) {
+  if (!credits) return '';
+  const amount = Number.isFinite(Number(credits.amount)) ? Math.max(0, Math.round(Number(credits.amount))) : 0;
+  const minimum = Number(credits.minimum) > 0 ? Math.round(Number(credits.minimum)) : 0;
+  const usable = minimum ? amount >= minimum : amount > 0;
+  const detail = minimum ? T('aiCreditsMinimum', { n: formatInteger(minimum) }) : T('aiCreditsNote');
+  return `
+    <div class="reset-timeline reset-credits">
+      <div class="reset-timeline-summary">
+        <span>${escapeHtml(T('aiCreditsTitle'))}</span>
+        <strong>${escapeHtml(T('aiCreditsBalance', { n: formatInteger(amount) }))}</strong>
+      </div>
+      <div class="reset-timeline-list">
+        ${resetTimelineItemTemplate(
+          T('aiCreditsKind'),
+          T(usable ? 'aiCreditsUsable' : 'aiCreditsShort'),
+          `${T('aiCreditsNote')}${minimum ? ` · ${detail}` : ''}`,
+          usable ? 'available' : 'neutral'
+        )}
+      </div>
+    </div>
+  `;
+}
+
+function formatInteger(value) {
+  return new Intl.NumberFormat(lang).format(Number(value) || 0);
 }
 
 function resetScheduleRowTemplate({ title, window: windowValue, unlimited = false, tone = 'five' }) {
@@ -2528,35 +2591,6 @@ function resetCreditDetail(credit) {
 function resetWithheldText(reason) {
   if (reason === 'surface') return T('resetReasonSurface');
   return T('resetReasonOther', { reason });
-}
-
-// Claude 雷达站提供的额度校准说明；雷达站没有数据时整块不显示。
-function claudeNotesTemplate(radar) {
-  if (!radar) return '';
-  const quota = radar.quota || {};
-  const calibratedAt = formatRadarUpdateLabel(quota.updatedAt, radar.updatedAt);
-  return `
-    <div class="reset-timeline">
-      <div class="reset-timeline-summary">
-        <span>${escapeHtml(T('resetTimelineTitle'))}</span>
-        <strong>${escapeHtml(calibratedAt || '--')}</strong>
-      </div>
-      <div class="reset-timeline-list">
-        ${resetTimelineItemTemplate(
-          T('calibTitle'),
-          T('calibStatus'),
-          quota.chartLabel || quota.note || T('calibNone'),
-          'available'
-        )}
-        ${resetTimelineItemTemplate(
-          T('srcTitle'),
-          T('sourceStatus'),
-          T('attributionClaude'),
-          'neutral'
-        )}
-      </div>
-    </div>
-  `;
 }
 
 function resetTimelineItemTemplate(title, status, detail, tone = 'neutral') {

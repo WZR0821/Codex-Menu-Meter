@@ -21,7 +21,7 @@
 - `backups`：历代完整 `.app`
 - `.DS_Store` 和缓存文件
 - `cloud/.wrangler`：本地 Worker 缓存与 Durable Object 测试状态
-- `~/Library/Application Support/codex-menu-meter` 中的本机设置
+- `~/Library/Application Support/glaudex`（3.0.0 之前是 `codex-menu-meter`）中的本机设置
 - Codex/Claude 登录凭证、OAuth token、API Key 和手机访问密钥
 
 ## 恢复开发环境
@@ -43,5 +43,5 @@ npm run package:handoff
 输出：
 
 ```text
-dist/Codex-Menu-Meter-<version>-Developer-Handoff.zip
+dist/Glaudex-<version>-Developer-Handoff.zip
 ```

@@ -7,7 +7,7 @@ func DFRElementSetControlStripPresenceForIdentifier(_ identifier: NSString, _ vi
 @_silgen_name("DFRSystemModalShowsCloseBoxWhenFrontMost")
 func DFRSystemModalShowsCloseBoxWhenFrontMost(_ show: Bool)
 
-let trayIdentifier = NSTouchBarItem.Identifier("local.codex-menu-meter.touchbar.tray")
+let trayIdentifier = NSTouchBarItem.Identifier("local.glaudex.touchbar.tray")
 
 func presentSystemModal(_ bar: NSTouchBar, trayId: NSTouchBarItem.Identifier) {
     let placementSel = NSSelectorFromString("presentSystemModalTouchBar:placement:systemTrayItemIdentifier:")
@@ -583,7 +583,7 @@ final class DashboardView: NSView {
 }
 
 extension NSTouchBarItem.Identifier {
-    static let dashboard = NSTouchBarItem.Identifier("local.codex-menu-meter.touchbar.dashboard")
+    static let dashboard = NSTouchBarItem.Identifier("local.glaudex.touchbar.dashboard")
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
@@ -771,7 +771,7 @@ if launchArguments.first == "--render" {
     exit(renderSnapshot(launchArguments))
 }
 
-let statePath = launchArguments.first ?? (NSHomeDirectory() + "/Library/Application Support/codex-menu-meter/touchbar-state.json")
+let statePath = launchArguments.first ?? (NSHomeDirectory() + "/Library/Application Support/glaudex/touchbar-state.json")
 let parentPid = launchArguments.dropFirst().first.flatMap { pid_t($0) }
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)

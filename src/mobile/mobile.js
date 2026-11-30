@@ -19,6 +19,25 @@ const TEXT = {
     unpairConfirm: '解除后需要重新扫描二维码才能查看。确定继续吗？',
     usage: '用量',
     radar: '雷达',
+    // 3.0.0：重置成为顶层视图（和桌面一致）
+    viewReset: '重置',
+    resetCardsTitle: '重置卡',
+    resetCardsWithheld: '官方未提供',
+    resetWindowWeekAll: '一周 · 全部模型',
+    resetUsageLine: '剩余 {left}% · 已用 {used}%',
+    todayAt: '今天 {time}',
+    tomorrowAt: '明天 {time}',
+    notStarted: '未开始',
+    noneShort: '暂无',
+    sourceCodexOfficial: 'Codex 官方',
+    sourceAntigravityOfficial: 'Antigravity 官方',
+    aiCreditsTitle: 'AI 点数',
+    aiCreditsBalance: '当前 {n} 点',
+    aiCreditsKind: 'Google One AI 点数',
+    aiCreditsUsable: '可用',
+    aiCreditsShort: '点数不足',
+    aiCreditsNote: '模型额度用完后才会使用',
+    aiCreditsMinimum: '至少 {n} 点才能用',
     usageTitle: '{name} 额度',
     tokenTitle: 'Token 活动',
     appTitle: 'AI 用量',
@@ -29,7 +48,6 @@ const TEXT = {
     radarTitle: '额度雷达',
     radarSubtabIntelligence: '智力',
     radarSubtabQuota: '额度',
-    radarSubtabReset: '重置',
     recommendedModel: '推荐模型',
     recommendedMeta: 'IQ {score} · 推理强度 {reasoning}',
     recommendedWaiting: '等待模型样本',
@@ -95,14 +113,6 @@ const TEXT = {
     modelUsageSampleCount: '{n} 样本',
     modelUsageUnavailable: '基准待收集',
     noQuotaRadar: '暂无额度雷达数据',
-    calibTitle: '额度校准',
-    calibStatus: '已校准',
-    calibNone: '暂无校准说明',
-    srcTitle: '数据来源',
-    sourceStatus: '外部来源',
-    attributionClaude: '数据来自 Claude Code 雷达 claudecoderadar.com',
-    noRadarNotes: '暂无雷达说明数据',
-    resetTimelineTitle: '最近的重置状态',
     statusAvailable: '可用',
     statusRedeemed: '已使用',
     statusExpired: '已过期',
@@ -221,6 +231,24 @@ const TEXT = {
     unpairConfirm: 'You will need to scan the QR code again. Continue?',
     usage: 'Usage',
     radar: 'Radar',
+    viewReset: 'Resets',
+    resetCardsTitle: 'Reset credits',
+    resetCardsWithheld: 'Not provided',
+    resetWindowWeekAll: 'Weekly · All models',
+    resetUsageLine: '{left}% left · {used}% used',
+    todayAt: 'Today {time}',
+    tomorrowAt: 'Tomorrow {time}',
+    notStarted: 'Not started',
+    noneShort: '—',
+    sourceCodexOfficial: 'Codex official',
+    sourceAntigravityOfficial: 'Antigravity official',
+    aiCreditsTitle: 'AI credits',
+    aiCreditsBalance: '{n} available',
+    aiCreditsKind: 'Google One AI credits',
+    aiCreditsUsable: 'Usable',
+    aiCreditsShort: 'Not enough',
+    aiCreditsNote: 'Used only after a model quota runs out',
+    aiCreditsMinimum: 'Needs at least {n}',
     usageTitle: '{name} quota',
     tokenTitle: 'Token activity',
     appTitle: 'AI Usage',
@@ -231,7 +259,6 @@ const TEXT = {
     radarTitle: 'Quota radar',
     radarSubtabIntelligence: 'Intelligence',
     radarSubtabQuota: 'Quota',
-    radarSubtabReset: 'Reset',
     recommendedModel: 'Recommended model',
     recommendedMeta: 'IQ {score} · Reasoning {reasoning}',
     recommendedWaiting: 'Waiting for model samples',
@@ -297,14 +324,6 @@ const TEXT = {
     modelUsageSampleCount: '{n} samples',
     modelUsageUnavailable: 'Benchmark pending',
     noQuotaRadar: 'No quota radar data',
-    calibTitle: 'Quota calibration',
-    calibStatus: 'Calibrated',
-    calibNone: 'No calibration notes',
-    srcTitle: 'Data source',
-    sourceStatus: 'External source',
-    attributionClaude: 'Data from Claude Code Radar (claudecoderadar.com)',
-    noRadarNotes: 'No radar notes yet',
-    resetTimelineTitle: 'Recent reset status',
     statusAvailable: 'Available',
     statusRedeemed: 'Used',
     statusExpired: 'Expired',
@@ -422,6 +441,24 @@ const TEXT = {
     unpairConfirm: '再度QRコードの読み取りが必要になります。続行しますか？',
     usage: '使用量',
     radar: 'レーダー',
+    viewReset: 'リセット',
+    resetCardsTitle: 'リセットカード',
+    resetCardsWithheld: '提供なし',
+    resetWindowWeekAll: '週間 · 全モデル',
+    resetUsageLine: '残り {left}% · 使用 {used}%',
+    todayAt: '今日 {time}',
+    tomorrowAt: '明日 {time}',
+    notStarted: '未開始',
+    noneShort: 'なし',
+    sourceCodexOfficial: 'Codex 公式',
+    sourceAntigravityOfficial: 'Antigravity 公式',
+    aiCreditsTitle: 'AI クレジット',
+    aiCreditsBalance: '残り {n}',
+    aiCreditsKind: 'Google One AI クレジット',
+    aiCreditsUsable: '利用可',
+    aiCreditsShort: '不足',
+    aiCreditsNote: 'モデルの使用枠を使い切った後に使われます',
+    aiCreditsMinimum: '{n} 以上で利用可',
     usageTitle: '{name} クォータ',
     tokenTitle: 'トークン活動',
     appTitle: 'AI 使用量',
@@ -432,7 +469,6 @@ const TEXT = {
     radarTitle: 'クォータレーダー',
     radarSubtabIntelligence: '知能',
     radarSubtabQuota: 'クォータ',
-    radarSubtabReset: 'リセット',
     recommendedModel: 'おすすめモデル',
     recommendedMeta: 'IQ {score} · 推論強度 {reasoning}',
     recommendedWaiting: 'モデルサンプル待ち',
@@ -498,14 +534,6 @@ const TEXT = {
     modelUsageSampleCount: '{n} サンプル',
     modelUsageUnavailable: 'ベンチマーク待ち',
     noQuotaRadar: 'クォータレーダーのデータがありません',
-    calibTitle: 'クォータ校正',
-    calibStatus: '校正済み',
-    calibNone: '校正情報なし',
-    srcTitle: 'データ提供',
-    sourceStatus: '外部ソース',
-    attributionClaude: 'データ提供：Claude Code レーダー claudecoderadar.com',
-    noRadarNotes: 'レーダー情報がありません',
-    resetTimelineTitle: '最近のリセット状況',
     statusAvailable: '利用可',
     statusRedeemed: '使用済み',
     statusExpired: '期限切れ',
@@ -1093,15 +1121,14 @@ function renderStaticText() {
   if (heading) heading.textContent = T('appTitle');
   els.providerSwitch?.setAttribute('aria-label', T('providerNav'));
   document.querySelector('.view-switch')?.setAttribute('aria-label', T('viewNav'));
-  els.viewButtons[0].textContent = T('usage');
-  els.viewButtons[1].textContent = T('radar');
+  const viewLabels = { usage: 'usage', reset: 'viewReset', radar: 'radar' };
+  els.viewButtons.forEach((button) => { button.textContent = T(viewLabels[button.dataset.view] || 'usage'); });
   els.footerStatus.textContent = T(connectionMode === 'cloud' ? 'cloudReadOnly' : 'readOnly');
   els.syncDeviceButton.title = T('unpair');
   els.syncDeviceButton.setAttribute('aria-label', T('unpair'));
   document.querySelector('.token-heading h2').textContent = T('tokenTitle');
   if (els.radarSubtabs[0]) els.radarSubtabs[0].textContent = T('radarSubtabIntelligence');
   if (els.radarSubtabs[1]) els.radarSubtabs[1].textContent = T('radarSubtabQuota');
-  if (els.radarSubtabs[2]) els.radarSubtabs[2].textContent = T('radarSubtabReset');
   if (els.recommendedTitle) els.recommendedTitle.textContent = T('recommendedModel');
   if (els.iqDegradeTitle) els.iqDegradeTitle.textContent = T('degradationAlert');
   if (els.iqTitle) els.iqTitle.textContent = T('iqModelsTitle');
@@ -1137,13 +1164,16 @@ function render() {
   if (!providerData) return;
   // 附加平台（Kimi / GLM / Qwen）只有额度，没有本机 Token 记录和雷达：对应的区块收起来。
   const hasActivity = Boolean(providerData.activity);
-  const hasRadar = Boolean(providerData.radar);
+  // 3.0.0 起视图是「用量 / 重置 / 雷达」（和桌面一致）：雷达只有 GPT 有，重置 GPT、Claude、Google 都有，附加平台只有用量。
+  const hasRadar = provider === 'codex' && Boolean(providerData.radar);
+  const hasReset = RESET_PROVIDERS.includes(provider) && Boolean(providerData.usage);
   document.body.dataset.providerKind = hasActivity || hasRadar ? 'main' : 'extra';
-  // Antigravity 有 Token 活动、没有雷达：视图切换和附加平台一样收起（2.1.0）。
   document.body.dataset.radar = hasRadar ? 'on' : 'off';
+  document.body.dataset.reset = hasReset ? 'on' : 'off';
+  syncViewThumb();
   els.tokenHeading.hidden = !hasActivity;
   els.tokenCard.hidden = !hasActivity;
-  if (!hasRadar && activeView === 'radar') {
+  if ((!hasRadar && activeView === 'radar') || (!hasReset && activeView === 'reset')) {
     selectView('usage');
     return;
   }
@@ -1165,6 +1195,10 @@ function render() {
     return;
   }
   els.paceCard.hidden = true;
+  if (activeView === 'reset') {
+    renderSection('reset', [providerData.usage, minuteStamp()], () => renderResetView(providerData.usage));
+    return;
+  }
   renderRadar(providerData.radar, providerData.usage, providerData.activity);
 }
 
@@ -1841,7 +1875,6 @@ function renderActivity(activitySlice) {
   const selectedDay = dayView ? rangeDays.find((day) => day.day === selectedDayByProvider[provider]) || today : null;
   const selectedBucket = dayView ? null : CARDS.selectedBucket(view, selectedBucketByProvider[provider]?.[range]);
   const totals = view.totals;
-  const max = Math.max(1, ...days.map((day) => day.tokens));
   currentTokenView = view;
   currentTokenActivity = activity;
   currentWeekSeries = chartView ? CARDS.seriesFor(view) : null;
@@ -1861,6 +1894,8 @@ function renderActivity(activitySlice) {
     ? `${formatDay(selectedDay.day)} · ${formatTokens(selectedDay.tokens)}`
     : CARDS.summaryText(selectedBucket, lang, view);
 
+  // 深浅按这 30 天里的排名分五档（3.0.0，和桌面同一个函数），见 token-week.js 的 heatLevels。
+  const dayLevels = TOKEN_WEEK.heatLevels(days.map((day) => day.tokens));
   updateHtml(els.tokenCard, `
     <div class="token-summary">
       <div>
@@ -1874,12 +1909,12 @@ function renderActivity(activitySlice) {
     </div>
     <div class="token-stage${chartView ? ' is-week' : ''}${tokenRangeEnter ? ' range-enter' : ''}">
     <div class="heatmap"${chartView ? ' inert aria-hidden="true"' : ''}>
-      ${days.map((day) => `
+      ${days.map((day, index) => `
         <button
           class="heat-cell${day.day === (selectedDay || today).day ? ' active' : ''}"
           type="button"
           data-day="${escapeHtml(day.day)}"
-          data-level="${heatLevel(day.tokens, max)}"
+          data-level="${dayLevels[index]}"
           aria-label="${escapeHtml(day.day)}"
         >${escapeHtml(day.day.slice(-2).replace(/^0/, ''))}</button>
       `).join('')}
@@ -2007,13 +2042,11 @@ function renderRadar(radarSlice, usageSlice, activitySlice) {
     els.radarBriefStatus.hidden = !radarSlice?.error && !stale && !partial;
     els.radarBriefStatus.textContent = radarSlice?.error || stale ? T('radarAttention')
       : partial ? T(fourMode ? 'radarFourPartialShort' : 'radarPartialShort', { n: radar.modelIq.receivedCount, total: radar.modelIq.requestedCount }) : '';
-  } else if (activeRadarView === 'quota') {
+  } else {
     renderSection('quota', [radarSlice, activitySlice?.data], () => {
       renderModelUsage(radar, activitySlice);
       renderQuotaRadar(radar, provider);
     });
-  } else {
-    renderSection('reset', [usageSlice, radarSlice], () => renderResetCards(usageSlice, radar, provider));
   }
   syncRadarView();
 }
@@ -2428,61 +2461,121 @@ function radarTableTemplate(firstLabel, rows) {
   </div>`;
 }
 
-function renderResetCards(usageSlice, radar, providerId) {
-  const credits = usageSlice?.data?.resetCredits;
-  if (providerId === 'claude') {
-    // 重置卡来自官方用量接口；雷达数据源不可用时这一页只剩它。
-    if (credits?.credits?.length) {
-      els.resetSource.textContent = T('sourceClaudeOfficial');
-      els.resetCards.innerHTML = resetCreditsTimeline(credits, T('resetCardFallback'));
-      return;
-    }
-    if (!radar) {
-      els.resetSource.textContent = credits ? T('sourceClaudeOfficial') : '--';
-      els.resetCards.innerHTML = empty(!credits
-        ? T('noRadarNotes')
-        : credits.unavailableReason && credits.unavailableReason !== 'no_grant'
-          ? T('resetWithheld')
-          : T('creditsAvailable', { n: 0 }));
-      return;
-    }
-    const quota = radar.quota || {};
-    const calibratedAt = formatRadarTime(quota.updatedAt || radar.updatedAt);
-    els.resetSource.textContent = calibratedAt || '--';
-    els.resetCards.innerHTML = `<div class="reset-timeline">
-      <div class="reset-timeline-summary"><span>${escapeHtml(T('resetTimelineTitle'))}</span><strong>${escapeHtml(calibratedAt || '--')}</strong></div>
-      ${resetTimelineItem(T('calibTitle'), T('calibStatus'), quota.chartLabel || quota.note || T('calibNone'), 'available')}
-      ${resetTimelineItem(T('srcTitle'), T('sourceStatus'), T('attributionClaude'), 'neutral')}
-    </div>`;
-    return;
-  }
+// 重置视图（3.0.0，和桌面 renderer.js 的 renderResetCards 同一套内容）：
+// 最上面是能主动用的那块（GPT / Claude 的重置卡，Google 的 AI 点数），下面是各额度窗口自动重置的时间。
+const RESET_PROVIDERS = ['codex', 'claude', 'antigravity'];
 
-  els.resetSource.textContent = T('sourceCodex');
-  if (!credits) {
-    els.resetCards.innerHTML = empty(T('noResetCards'));
-    return;
-  }
-  if (credits.error) {
-    els.resetCards.innerHTML = empty(credits.error);
-    return;
-  }
-  if (!credits.credits?.length) {
-    els.resetCards.innerHTML = empty(T('creditsAvailable', { n: credits.availableCount ?? 0 }));
-    return;
-  }
-  els.resetCards.innerHTML = resetCreditsTimeline(credits, 'Codex reset');
+function renderResetView(usageSlice) {
+  const usage = usageSlice?.data;
+  els.resetTitle.textContent = T('viewReset');
+  els.resetSource.textContent = T(provider === 'claude' ? 'sourceClaudeOfficial' : provider === 'antigravity' ? 'sourceAntigravityOfficial' : 'sourceCodexOfficial');
+  const blocks = [
+    provider === 'antigravity' ? aiCreditsHtml(usage?.aiCredits) : resetCreditsHtml(usage?.resetCredits),
+    resetScheduleHtml(usage)
+  ].filter(Boolean);
+  els.resetCards.innerHTML = blocks.length ? blocks.join('') : empty(usageSlice?.error || T('noResetCards'));
 }
 
-function resetCreditsTimeline(credits, fallbackTitle) {
-  return `<div class="reset-timeline">
-    <div class="reset-timeline-summary"><span>${escapeHtml(T('resetTimelineTitle'))}</span><strong>${escapeHtml(T('creditsAvailable', { n: credits.availableCount ?? credits.credits.length }))}</strong></div>
-    ${credits.credits.map((credit) => resetTimelineItem(
-      credit.title || resetKindTitle(credit.kind) || fallbackTitle,
+function resetCreditsHtml(credits) {
+  if (!credits) return '';
+  const items = credits.credits || [];
+  const withheld = !items.length && credits.unavailableReason && credits.unavailableReason !== 'no_grant';
+  const summary = credits.error || withheld
+    ? T('resetCardsWithheld')
+    : T('creditsAvailable', { n: credits.availableCount ?? items.length });
+  let body = '';
+  if (credits.error) {
+    body = `<p class="reset-timeline-note">${escapeHtml(credits.error)}</p>`;
+  } else if (items.length) {
+    body = items.map((credit) => resetTimelineItem(
+      credit.title || resetKindTitle(credit.kind) || (provider === 'claude' ? T('resetCardFallback') : 'Codex reset'),
       resetStatusLabel(credit.status),
       resetCreditDetail(credit),
       resetStatusClass(credit.status)
-    )).join('')}
+    )).join('');
+  } else if (withheld) {
+    body = `<p class="reset-timeline-note">${escapeHtml(T('resetWithheld'))}</p>`;
+  }
+  return `<div class="reset-timeline">
+    <div class="reset-timeline-summary"><span>${escapeHtml(T('resetCardsTitle'))}</span><strong>${escapeHtml(summary)}</strong></div>
+    ${body}
   </div>`;
+}
+
+// Google 的 AI 点数：模型额度用完后可以改用 Google One 的 AI 点数接着用，作用和重置卡相近。
+function aiCreditsHtml(credits) {
+  if (!credits) return '';
+  const amount = Math.max(0, Math.round(Number(credits.amount) || 0));
+  const minimum = Number(credits.minimum) > 0 ? Math.round(Number(credits.minimum)) : 0;
+  const usable = minimum ? amount >= minimum : amount > 0;
+  const number = (value) => new Intl.NumberFormat(lang).format(value);
+  const detail = `${T('aiCreditsNote')}${minimum ? ` · ${T('aiCreditsMinimum', { n: number(minimum) })}` : ''}`;
+  return `<div class="reset-timeline">
+    <div class="reset-timeline-summary"><span>${escapeHtml(T('aiCreditsTitle'))}</span><strong>${escapeHtml(T('aiCreditsBalance', { n: number(amount) }))}</strong></div>
+    ${resetTimelineItem(T('aiCreditsKind'), T(usable ? 'aiCreditsUsable' : 'aiCreditsShort'), detail, usable ? 'available' : 'neutral')}
+  </div>`;
+}
+
+function resetScheduleRows(usage) {
+  if (!usage) return [];
+  if (provider === 'antigravity') {
+    const windows = [
+      usage.primaryWindow ? { ...usage.primaryWindow, fold: 'five' } : null,
+      usage.secondaryWindow ? { ...usage.secondaryWindow, fold: 'week' } : null,
+      ...(usage.extraWindows || []).filter((item) => item?.fold === 'five' || item?.fold === 'week')
+    ].filter(Boolean);
+    const groupOf = (item) => displayGroupName(item.group || scopedWindowName(item), 'antigravity');
+    const order = (item) => (groupOf(item) === 'Antigravity' || !groupOf(item) ? 0 : 2) + (item.fold === 'five' ? 0 : 1);
+    return windows.sort((left, right) => order(left) - order(right)).map((item) => {
+      const base = T(item.fold === 'five' ? 'label5h' : 'labelWeek');
+      const group = groupOf(item);
+      return { title: group ? `${base} · ${group}` : base, window: item, tone: item.fold === 'five' ? 'five' : 'week' };
+    });
+  }
+  const rows = [];
+  if (usage.fiveHourUnlimited) rows.push({ title: T('label5h'), unlimited: true });
+  else if (usage.primaryWindow) rows.push({ title: T('label5h'), window: usage.primaryWindow, tone: 'five' });
+  const weekTitle = usage.extraWindows?.length ? T('resetWindowWeekAll') : T('labelWeek');
+  if (usage.secondaryWindow) rows.push({ title: weekTitle, window: usage.secondaryWindow, tone: 'week' });
+  (usage.extraWindows || []).forEach((windowValue) => {
+    const name = scopedWindowName(windowValue);
+    const base = T(windowValue.fold === 'five' ? 'label5h' : 'labelWeek');
+    rows.push({ title: name ? `${base} · ${name}` : base, window: windowValue, tone: 'week' });
+  });
+  return rows;
+}
+
+function resetScheduleHtml(usage) {
+  const rows = resetScheduleRows(usage);
+  if (!rows.length) return '';
+  return `<div class="reset-timeline reset-schedule">${rows.map((row) => resetScheduleRow(row)).join('')}</div>`;
+}
+
+function resetScheduleRow({ title, window: windowValue, unlimited = false, tone = 'five' }) {
+  if (unlimited) {
+    return `<article class="reset-row unlimited" style="--reset-percent:100"><span class="reset-ring" aria-hidden="true"></span><div class="reset-row-main"><strong>${escapeHtml(title)}</strong><small>${escapeHtml(T('unlimitedFooter'))}</small></div><div class="reset-row-side"><strong>${escapeHtml(T('unlimitedBadge'))}</strong></div></article>`;
+  }
+  const remaining = remainingPercentOf(windowValue);
+  const used = clamp(Math.round(Number(windowValue.usedPercent) || 0), 0, 100);
+  const critical = !windowValue.inactive && remaining <= 10;
+  const when = windowValue.resetAt ? formatResetMoment(windowValue.resetAt) : T(windowValue.inactive ? 'notStarted' : 'noneShort');
+  return `<article class="reset-row ${escapeHtml(tone)}${critical ? ' critical' : ''}" style="--reset-percent:${remaining}"><span class="reset-ring" aria-hidden="true"></span><div class="reset-row-main"><strong>${escapeHtml(title)}</strong><small>${escapeHtml(T('resetUsageLine', { left: remaining, used }))}</small></div><div class="reset-row-side"><strong>${escapeHtml(when)}</strong><small>${escapeHtml(quotaFooter(windowValue))}</small></div></article>`;
+}
+
+// 重置时刻：今天/明天只写时间，更远的日期带上星期（和桌面一致）。接口给的时刻带零点几秒偏差，先取整到分钟。
+function formatResetMoment(value) {
+  const date = new Date(Math.round(Number(new Date(value)) / 60_000) * 60_000);
+  if (Number.isNaN(date.getTime())) return '--';
+  const today = new Date();
+  const tomorrow = new Date(today);
+  tomorrow.setDate(today.getDate() + 1);
+  const sameDay = (left, right) => left.toDateString() === right.toDateString();
+  const time = new Intl.DateTimeFormat(lang, { hour: '2-digit', minute: '2-digit', hour12: false }).format(date);
+  if (sameDay(date, today)) return T('todayAt', { time });
+  if (sameDay(date, tomorrow)) return T('tomorrowAt', { time });
+  const day = new Intl.DateTimeFormat(lang, { month: 'numeric', day: 'numeric' }).format(date);
+  const weekday = new Intl.DateTimeFormat(lang, { weekday: 'short' }).format(date);
+  return `${day} ${weekday} ${time}`;
 }
 
 function resetKindTitle(kind) {
@@ -2527,8 +2620,16 @@ function syncRadarView() {
   els.radarSubviews.forEach((view) => view.classList.toggle('active', view.dataset.radarView === activeRadarView));
 }
 
+// 视图切换的滑块：按当前可见的按钮数和所选按钮的位置摆（Claude、Google 没有雷达时只有两段）。
+function syncViewThumb() {
+  const visible = els.viewButtons.filter((button) => getComputedStyle(button).display !== 'none');
+  const index = Math.max(0, visible.findIndex((button) => button.dataset.view === activeView));
+  els.viewSwitch.style.setProperty('--view-count', Math.max(1, visible.length));
+  els.viewSwitch.style.setProperty('--view-index', index);
+}
+
 function selectView(view) {
-  if (view !== 'usage' && view !== 'radar') return;
+  if (!['usage', 'reset', 'radar'].includes(view)) return;
   const changed = activeView !== view;
   activeView = view;
   if (view === 'radar' && changed) activeRadarView = 'intelligence';
@@ -2541,6 +2642,7 @@ function selectView(view) {
     button.setAttribute('aria-selected', String(active));
   });
   els.views.forEach((node) => node.classList.toggle('active', node.id === `${view}View`));
+  syncViewThumb();
   if (view === 'radar') syncRadarView();
   // render() 跑在切换 active 之前，那时量到的是另一个视图的高度：切完再量一次曲线卡。
   fitPaceCard();
@@ -2664,16 +2766,6 @@ function cacheHitTone(cachedInputTokens, inputTokens) {
   return 'cache-hit-critical';
 }
 
-function heatLevel(value, max) {
-  if (!value) return 0;
-  const ratio = value / Math.max(1, max);
-  if (ratio >= 0.8) return 5;
-  if (ratio >= 0.55) return 4;
-  if (ratio >= 0.32) return 3;
-  if (ratio >= 0.14) return 2;
-  return 1;
-}
-
 function isoDate(date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
@@ -2711,7 +2803,7 @@ els.viewButtons.forEach((button) => {
 
 els.radarSubtabs.forEach((button) => {
   button.addEventListener('click', () => {
-    const nextView = ['intelligence', 'quota', 'reset'].includes(button.dataset.radarView)
+    const nextView = ['intelligence', 'quota'].includes(button.dataset.radarView)
       ? button.dataset.radarView
       : 'intelligence';
     if (activeRadarView === nextView) return;

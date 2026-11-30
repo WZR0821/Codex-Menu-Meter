@@ -263,7 +263,9 @@ h2 {
 
 .tabs {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  /* 3.0.0：用量 / 重置 / 雷达三段，没有的页签 display: none，剩下的平分宽度 */
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   gap: 4px;
   min-width: 0;
   min-height: 29px;
@@ -465,13 +467,10 @@ h2 {
   letter-spacing: 0;
 }
 
-/* 附加平台（Kimi / GLM / Qwen）：保留用量与曲线，隐藏雷达页签和 Token 活动。
-   Antigravity（2.1.0）没有雷达数据源，也只隐藏雷达页签（no-radar），Token 活动照常。 */
-.panel.no-radar .tabs {
-  grid-template-columns: 1fr;
-}
-
-.panel.no-radar .tab-button[data-tab="radar"] {
+/* 附加平台（Kimi / GLM / Qwen）：保留用量与曲线，隐藏重置、雷达页签和 Token 活动。
+   3.0.0 起雷达只有 GPT 有（no-radar），重置页 GPT、Claude、Google 都有（no-reset 只在附加平台上）。 */
+.panel.no-radar .tab-button[data-tab="radar"],
+.panel.no-reset .tab-button[data-tab="reset"] {
   display: none;
 }
 

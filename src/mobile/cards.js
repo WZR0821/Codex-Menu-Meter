@@ -80,7 +80,6 @@
     fiveWindowItem: ['{from}–{to} 用到 {v}', '{from}–{to} peaked at {v}', '{from}–{to} 最大 {v}'],
     fiveWindowsNone: ['这天没有 5 小时窗口的记录', 'No 5-hour windows recorded this day', 'この日の 5 時間枠の記録なし'],
     fiveUnlimited: ['5 小时额度不限', 'No 5-hour limit', '5 時間枠は無制限'],
-    modelOther: ['其他', 'Other', 'その他'],
     modelUnknown: ['未知型号', 'unknown model', '不明なモデル'],
     usedAmount: ['已使用 {v}', 'Used {v}', '使用済み {v}'],
     ioAmount: ['读写 {v}', 'I/O {v}', '読み書き {v}'],
@@ -637,7 +636,7 @@
     return { tokens: bucket.totals.tokens, models: bucket.totals.models };
   }
 
-  // 配色按整个范围的合计排名一次性分号（前三个模型各一色，其余灰色「其他」），图例、柱子、明细同一套。
+  // 配色按整个范围的合计一次性分号（每个模型一色，各家最强的用代表色，见 token-week.js），图例、柱子、明细同一套。
   // 周报没有柱子，按上周的合计分号。
   function seriesFor(view) {
     if (view?.range === 'recap') return TOKEN_WEEK.weekSeries([{ tokens: view.totals.tokens, models: view.totals.models }]);
@@ -670,9 +669,10 @@
     const heights = TOKEN_WEEK.barHeights(rows);
     const found = rows.findIndex((row) => row.bucket.key === selectedKey);
     const selectedIndex = found >= 0 ? found : rows.length - 1;
+    // 3.0.0：每个型号都列出来、写全名，放不下就换行（不再截断，也没有「其他」）；没记型号的用量写「未知型号」。
     const legend = [
-      ...colors.named.map((name, index) => ({ slot: index + 1, label: modelLabel(name, lang) })),
-      ...(colors.hasOther ? [{ slot: 'other', label: text(lang, 'modelOther') }] : [])
+      ...colors.named.map((name) => ({ slot: colors.slots.get(name), label: modelLabel(name, lang) })),
+      ...(colors.hasOther ? [{ slot: 'other', label: text(lang, 'modelUnknown') }] : [])
     ];
     const interactive = names.tag === 'button' ? 'type="button"' : 'tabindex="0" role="button"';
     return `
@@ -928,12 +928,12 @@
     const colors = series || TOKEN_WEEK.weekSeries([day]);
     const segments = TOKEN_WEEK.weekSegments(day, colors);
     if (!segments.length) return '';
-    const names = new Map(colors.named.map((name, index) => [index + 1, modelLabel(name, lang)]));
+    const names = new Map(colors.named.map((name) => [colors.slots.get(name), modelLabel(name, lang)]));
     return `
     <ul class="range-models">
       ${segments.map((segment) => {
         const share = Math.round((segment.value / day.tokens) * 1000) / 10;
-        return `<li><i class="range-dot series-${segment.slot}" aria-hidden="true"></i><span>${escapeHtml(names.get(segment.slot) || text(lang, 'modelOther'))}</span><em>${escapeHtml(`${share}%`)}</em><b>${escapeHtml(formatTokens(lang, segment.value))}</b></li>`;
+        return `<li><i class="range-dot series-${segment.slot}" aria-hidden="true"></i><span>${escapeHtml(names.get(segment.slot) || text(lang, 'modelUnknown'))}</span><em>${escapeHtml(`${share}%`)}</em><b>${escapeHtml(formatTokens(lang, segment.value))}</b></li>`;
       }).join('')}
     </ul>
   `;

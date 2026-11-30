@@ -6,7 +6,7 @@ test('bark urls post to /push with the device key in the body', () => {
   const request = buildWebhookRequest('https://api.day.app/abc123/', '标题', '正文');
   assert.equal(request.kind, 'bark');
   assert.equal(request.url, 'https://api.day.app/push');
-  assert.deepEqual(JSON.parse(request.body), { device_key: 'abc123', title: '标题', body: '正文', group: 'Codex Menu Meter' });
+  assert.deepEqual(JSON.parse(request.body), { device_key: 'abc123', title: '标题', body: '正文', group: 'Glaudex' });
 });
 
 test('ntfy topics publish as JSON to the server root', () => {
@@ -20,7 +20,7 @@ test('other urls get a generic JSON body', () => {
   const request = buildWebhookRequest('https://example.com/hook?x=1', 'T', 'B', new Date('2026-11-13T00:00:00Z'));
   assert.equal(request.kind, 'json');
   assert.equal(request.url, 'https://example.com/hook?x=1');
-  assert.deepEqual(JSON.parse(request.body), { title: 'T', body: 'B', source: 'codex-menu-meter', at: '2026-11-13T00:00:00.000Z' });
+  assert.deepEqual(JSON.parse(request.body), { title: 'T', body: 'B', source: 'glaudex', at: '2026-11-13T00:00:00.000Z' });
 });
 
 test('normalizeWebhookUrl keeps http(s) only', () => {

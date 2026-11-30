@@ -1,15 +1,15 @@
-# Codex Menu Meter 开发维护手册
+# Glaudex 开发维护手册（原名 Codex Menu Meter）
 
 ## 1. 文档信息
 
-- 当前基线版本：`2.2.0`
-- 应用名称：Codex Menu Meter
-- Bundle ID：`local.codex-menu-meter`
+- 当前基线版本：`3.0.0`
+- 应用名称：Glaudex（3.0.0 起；之前叫 Codex Menu Meter，GitHub 仓库从 `WZR0821/Codex-Menu-Meter` 改名为 `WZR0821/Glaudex`）
+- Bundle ID：`local.glaudex`（3.0.0 之前是 `local.codex-menu-meter`）
 - 技术栈：Electron 43、Node.js、原生 Swift Touch Bar helper、Objective-C++ 面板窗口模块（Node-API）
 - 支持架构：Intel (`x86_64`) 与 Apple Silicon (`arm64`)
 - 当前开发机：Intel Mac，macOS 26
 - 项目目录：仓库根目录（下文命令都在这里执行）
-- 已安装应用：`/Applications/Codex Menu Meter.app`
+- 已安装应用：`/Applications/Glaudex.app`
 
 本手册用于后续开发、排错、打包和跨窗口交接。任何新任务开始前，建议先阅读
 `NEW_SESSION_HANDOFF.md`，再按本手册的检查清单确认环境。
@@ -23,11 +23,11 @@ npm test
 npm start
 ```
 
-开发运行前建议退出已安装的 Codex Menu Meter，避免两个实例同时占用菜单栏、
+开发运行前建议退出已安装的 Glaudex，避免两个实例同时占用菜单栏、
 Touch Bar 和手机端口：
 
 ```bash
-osascript -e 'tell application "Codex Menu Meter" to quit'
+osascript -e 'tell application "Glaudex" to quit'
 ```
 
 需要保留已安装版本继续运行时，可给开发实例使用独立数据目录，并暂时关闭
@@ -344,9 +344,31 @@ Token 活动（`createAntigravityActivityReader`，30 秒快照）：
 Touch Bar（2.2.0）：Antigravity 固定三栏 `5h | 7d | GPT/Claude`（`buildAntigravityTouchBarUsage`），不翻页；Swift 端标签在
 百分比和倒计时前截断（`drawTruncatedText`），栏宽小于 145pt 时收紧边距和字号。
 
-额度曲线（2.2.0）：Antigravity 最多四条线（两组各 5h / 一周，`trendSeriesFor` / `miniTrendSeries`），图例换行；30 秒内完全相同的
+额度曲线（2.2.0）：Antigravity 最多四条线（两组各 5h / 一周，`trendSeriesFor` / `miniTrendSeries`）；30 秒内完全相同的
 采样（含重置时间）只记一次；近 24 小时视图超过 200 点时按 8 分钟桶压缩（`pace.compactSamples`）。按小时分布里，
 另一组的 5 小时窗口带 `group` 和 `alt`，文字注明分组、色块换色（`cards.js` 的 `hoursHtml`）。
+
+### 6.8 3.0.0：改名、三段页签、型号配色
+
+- **改名 Glaudex**：`package.json` 的 `name` 是 `glaudex`、`build.productName` 是 `Glaudex`、`appId` 是 `local.glaudex`。
+  数据目录跟着 `name` 走，所以 `main.js` 最前面的 `migrateLegacyUserData` 在第一次启动时把
+  `~/Library/Application Support/codex-menu-meter` 搬到 `…/glaudex`（新目录里已有 `settings.json` 就不搬；旧版还开着、
+  旧目录的 `SingletonLock` 指向活着的进程也不搬）；搬过之后若开了开机启动，就按新应用重新登记（`applySystemSettings`）。
+  **钥匙串条目名有意不改**：`Codex Menu Meter Cloud Sync`、`Codex Menu Meter API Key` 改了就读不到已存的密钥。
+  云同步 Worker 的名字（`cloud/wrangler.jsonc` 的 `name`）也没改：改了下次部署会变成另一个 Worker、换一个地址，已配对的手机就连不上。
+- **页签「用量 / 重置 / 雷达」**：重置从雷达子页拆成顶层页签（桌面 `#resetPanel`，手机 `#resetView`）。
+  `hasRadar` 只有 codex（Claude 雷达站已停更，主进程也不再调 `refreshClaudeRadar`），`hasReset` 是 codex / claude / antigravity，
+  附加平台两者都没有。桌面页签栏三段 216pt、两段 156pt；手机滑块按可见按钮数摆（`syncViewThumb`）。
+  Google 的重置页：AI 点数（`antigravity.js` 的 `aiCreditsOf`，本机 `userStatus.userTier.availableCredits`、后台 `paidTier.availableCredits`，
+  proto3 省略 0 所以没有 `creditAmount` 就是 0 点）加四个窗口的重置时间（`antigravityResetRows`，按 Antigravity 5h、一周、GPT/Claude 5h、一周排）。
+- **7 天直方图配色**（`token-week.js` 的 `weekSeries`）：每个型号一个 slot，各家最强的型号用 `gpt` / `claude` / `google`
+  （代表色和平台主题色一致），其余按用量依次取 `p1`–`p8`；没记型号的用量是 `other`（灰，图例写「未知型号」）。
+  谁最强看 `modelStrength`：先比档位（Claude：Fable > Opus > Sonnet > Haiku；GPT：Astra > Sol > 无档位 > Terra > Luna，gpt-oss 最低；
+  Gemini：Neon > Carbon > Argon > Hydrogen > Flash，照 Antigravity 型号列表的顺序），再比版本。颜色变量两端各一份（`apple.css`、`app.css`）。
+  图例可换行、不截断；7 天图和 30 天格子叠在同一格，图例多一行柱区就矮一行，卡片尺寸不变。
+- **30 天格子深浅**：两端共用 `heatLevels`，按窗口内有用量的天排名分五档（以前按占最高那天的比例，一两天特别忙时其余全挤在最浅档）。
+- **额度曲线图例在右**（只改了桌面）：`.trend-section > .disclosure-content` 是两列网格，`#usageTrend` 和 `.trend-card` 用 `display: contents`
+  把 SVG 和节奏文字直接排进网格；`TREND_W` 232、`TREND_H` 100，SVG 宽度 100%、高度按比例。手机的迷你曲线没动。
 
 ## 7. 前台应用自动切换
 
@@ -546,7 +568,7 @@ Claude 凭证发送到手机；手机只收到 `createMobilePayload()` 生成的
 - `src/mobile/cloud-sync-crypto.js`：浏览器和 Node 共用的 HKDF/AES-GCM 协议。
 - `cloud/worker.mjs`：静态 PWA、动态 cloud runtime 配置及 Durable Object 路由。
 - `cloud/sync-account-core.mjs`：密文保存、鉴权、ETag、旧快照拒绝及 90 天回收。
-- macOS 钥匙串服务：`Codex Menu Meter Cloud Sync`。
+- macOS 钥匙串服务：`Codex Menu Meter Cloud Sync`（3.0.0 改名后有意沿用）。
 - `settings.json` 仅保存 Worker 地址和随机 account ID，不保存主密钥。
 - 手机密钥保存在 IndexedDB；最近一次密文也缓存在本地，断网时可解密显示。
 
@@ -588,8 +610,10 @@ CMM_SYNC_QA_URL=http://127.0.0.1:8799 npm run qa:cloud -- /tmp/cmm-cloud.png
 默认应用数据目录：
 
 ```text
-~/Library/Application Support/codex-menu-meter/
+~/Library/Application Support/glaudex/
 ```
+
+（3.0.0 之前是 `~/Library/Application Support/codex-menu-meter/`，新版第一次启动时自动搬过来，见 6.8。）
 
 常见文件：
 
@@ -715,8 +739,8 @@ npm run build:apple-silicon-dmg
 输出文件：
 
 ```text
-dist/Codex-Menu-Meter-macOS26-Intel-<version>.dmg
-dist/Codex-Menu-Meter-macOS26-AppleSilicon-<version>.dmg
+dist/Glaudex-macOS26-Intel-<version>.dmg
+dist/Glaudex-macOS26-AppleSilicon-<version>.dmg
 ```
 
 构建脚本会：
@@ -785,34 +809,35 @@ Developer ID、hardened runtime、entitlements 和 notarization 流程。
 先退出旧版本：
 
 ```bash
-osascript -e 'tell application "Codex Menu Meter" to quit'
+osascript -e 'tell application "Glaudex" to quit'
 ```
 
 Intel 开发机：
 
 ```bash
 ditto --norsrc \
-  "dist/mac/Codex Menu Meter.app" \
-  "/Applications/Codex Menu Meter.app"
+  "dist/mac/Glaudex.app" \
+  "/Applications/Glaudex.app"
 ```
 
 Apple Silicon 开发机：
 
 ```bash
 ditto --norsrc \
-  "dist/mac-arm64/Codex Menu Meter.app" \
-  "/Applications/Codex Menu Meter.app"
+  "dist/mac-arm64/Glaudex.app" \
+  "/Applications/Glaudex.app"
 ```
 
 验证并启动：
 
 ```bash
-codesign --verify --deep --strict "/Applications/Codex Menu Meter.app"
-open -a "Codex Menu Meter"
+codesign --verify --deep --strict "/Applications/Glaudex.app"
+open -a "Glaudex"
 ```
 
-覆盖应用不会删除 `~/Library/Application Support/codex-menu-meter`，因此现有设置和
-手机访问密钥会保留。
+覆盖应用不会删除 `~/Library/Application Support/glaudex`，因此现有设置和
+手机访问密钥会保留。从 Codex Menu Meter 升级时，装好 Glaudex 后删掉 `/Applications/Codex Menu Meter.app`
+（别只挪到别处：开机启动项可能跟着找到挪走的旧应用），数据目录由新版自己搬。
 
 ## 16. 常见故障
 

@@ -56,7 +56,7 @@ export default {
       return Response.redirect(`${url.origin}/mobile/`, 302);
     }
     if (url.pathname === '/health') {
-      return jsonResponse(200, { ok: true, service: 'Codex Menu Meter Encrypted Sync' });
+      return jsonResponse(200, { ok: true, service: 'Glaudex Encrypted Sync' });
     }
     if (url.pathname === '/mobile/runtime-config.js') {
       return withSecurityHeaders(new Response('window.CMM_MOBILE_MODE="cloud";\n', {

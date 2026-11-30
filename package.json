@@ -1,6 +1,6 @@
 {
-  "name": "codex-menu-meter",
-  "version": "2.2.0",
+  "name": "glaudex",
+  "version": "3.0.0",
   "author": "Jerry Wong",
   "description": "A macOS menu bar meter for GPT, Claude, and coding-model usage.",
   "license": "MIT",
@@ -34,8 +34,8 @@
     "wrangler": "^4.115.0"
   },
   "build": {
-    "appId": "local.codex-menu-meter",
-    "productName": "Codex Menu Meter",
+    "appId": "local.glaudex",
+    "productName": "Glaudex",
     "asar": true,
     "compression": "maximum",
     "afterPack": "scripts/after-pack.js",

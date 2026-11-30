@@ -1,11 +1,11 @@
 #!/bin/bash
 # 冒烟测试（2.0.0）：用隔离的用户数据目录启动打好的应用，等它写出第一份完整状态、确认进程还活着，再关掉。
 # 不弹通知、不注册快捷键、不开手机页和云同步、不查更新、不拉价格表；本机和 CI 都能跑：
-#   bash scripts/smoke-test.sh "path/to/Codex Menu Meter.app"
+#   bash scripts/smoke-test.sh "path/to/Glaudex.app"
 set -euo pipefail
 
-APP="${1:?usage: $0 <path/to/Codex Menu Meter.app>}"
-BIN="$APP/Contents/MacOS/Codex Menu Meter"
+APP="${1:?usage: $0 <path/to/Glaudex.app>}"
+BIN="$APP/Contents/MacOS/Glaudex"
 TIMEOUT_SECONDS="${CMM_SMOKE_TIMEOUT:-90}"
 [[ -x "$BIN" ]] || { echo "missing executable: $BIN" >&2; exit 2; }
 

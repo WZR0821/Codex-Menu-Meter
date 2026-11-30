@@ -196,8 +196,11 @@ body.offline .live-dot { background: var(--orange); }
   width: calc((100% - 4px) / var(--provider-count, 2));
   transform: translateX(calc(var(--provider-index, 0) * 100%));
 }
-.view-thumb { width: calc(50% - 2px); }
-.view-switch[data-view="radar"] .view-thumb { transform: translateX(100%); }
+/* 3.0.0：用量 / 重置 / 雷达三段；滑块按可见按钮数和所选位置摆（mobile.js 的 syncViewThumb 设这两个变量） */
+.view-thumb {
+  width: calc((100% - 4px) / var(--view-count, 2));
+  transform: translateX(calc(var(--view-index, 0) * 100%));
+}
 .provider-button,
 .view-button,
 .radar-subtab,
@@ -221,9 +224,11 @@ body.offline .live-dot { background: var(--orange); }
 .radar-sort-button.active { font-weight: 600; }
 .radar-subtab.active,
 .radar-sort-button.active { background: var(--card); box-shadow: var(--thumb-shadow); }
-/* 附加平台没有雷达数据，视图切换整条收起 */
+/* 雷达只有 GPT 有，重置 GPT、Claude、Google 都有；两个都没有（附加平台）时视图切换整条收起 */
+body[data-radar="off"] .view-button[data-view="radar"],
+body[data-reset="off"] .view-button[data-view="reset"] { display: none; }
 body[data-provider-kind="extra"] .view-switch,
-body[data-radar="off"] .view-switch { display: none; }
+body[data-radar="off"][data-reset="off"] .view-switch { display: none; }
 
 /* ---- 视图与分区标题 ---- */
 .view { display: none; margin-top: var(--section-gap); }
@@ -535,9 +540,9 @@ body[data-radar="off"] .view-switch { display: none; }
   transition: box-shadow 120ms ease;
 }
 .heat-cell[data-level="1"] { background: rgba(var(--accent-rgb), 0.16); color: var(--label); }
-.heat-cell[data-level="2"] { background: rgba(var(--accent-rgb), 0.3); color: var(--label); }
-.heat-cell[data-level="3"] { background: rgba(var(--accent-rgb), 0.48); color: var(--label); }
-.heat-cell[data-level="4"] { background: rgba(var(--accent-rgb), 0.72); color: #ffffff; }
+.heat-cell[data-level="2"] { background: rgba(var(--accent-rgb), 0.34); color: var(--label); }
+.heat-cell[data-level="3"] { background: rgba(var(--accent-rgb), 0.54); color: var(--label); }
+.heat-cell[data-level="4"] { background: rgba(var(--accent-rgb), 0.78); color: #ffffff; }
 .heat-cell[data-level="5"] { background: rgb(var(--accent-rgb)); color: #ffffff; }
 .heat-cell.active { box-shadow: 0 0 0 1.5px var(--card), 0 0 0 3px var(--accent); }
 
@@ -814,6 +819,38 @@ body[data-radar="off"] .view-switch { display: none; }
   mask: var(--icon-reset) center / contain no-repeat;
   content: "";
 }
+/* 各额度窗口的重置时间（3.0.0，和桌面同一套）：左边小圆环是剩余额度，中间窗口名和剩余/已用，右边重置时刻和倒计时 */
+.reset-row {
+  --ring: var(--accent);
+  --ring-ink: var(--accent-text);
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 58px;
+  padding: 0 var(--card-pad-x);
+  border-top: 0.5px solid var(--separator);
+}
+.reset-row:first-child { border-top: 0; }
+.reset-row.week { --ring: var(--blue); --ring-ink: var(--blue-text); }
+.reset-row.critical { --ring: var(--red); --ring-ink: var(--red-text); }
+.reset-row.unlimited { --ring: var(--green); --ring-ink: var(--green-text); }
+.reset-ring {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: conic-gradient(var(--ring) calc(var(--reset-percent, 0) * 1%), var(--fill) 0);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 4.5px), #000 calc(100% - 4px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 4.5px), #000 calc(100% - 4px));
+}
+.reset-row-main,
+.reset-row-side { display: grid; gap: 2px; min-width: 0; }
+.reset-row-side { justify-items: end; text-align: right; }
+.reset-row strong { overflow: hidden; color: var(--label); font-size: 15px; font-weight: 500; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
+.reset-row-side strong { font-weight: 600; }
+.reset-row.unlimited .reset-row-side strong { color: var(--ring-ink); }
+.reset-row small { overflow: hidden; color: var(--label-2); font-size: 12px; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
+.reset-timeline-note { margin: 0; padding: 0 var(--card-pad-x) 12px; color: var(--label-2); font-size: 13px; line-height: 1.45; }
 .reset-item-body { display: grid; gap: 2px; min-width: 0; }
 .reset-item-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
 .reset-item-head > strong {
@@ -1303,15 +1340,32 @@ body.service-alert[data-view="usage"] footer { display: none; }
    和桌面面板同一套样子（src/apple.css 同名一节）：30 天格子是正方形；7 天图是图例 + 柱区 + 日期，
    柱宽 24px、左右各收 20px、柱顶 4px 圆角、段间 2px 空隙；模型分类色也是同一套，深色模式各取一档。
    7 天图和 30 天格子区叠在同一格、一样高，切换时卡片尺寸不动；各档屏高下也就和 30 天一样能一屏放完。 */
+/* 模型配色（3.0.0，和桌面 src/apple.css 同一套）：各家最强的型号用代表色，其余型号依次取 p1–p8，没记型号的是灰色 */
 :root {
-  --series-1: #2a78d6;
-  --series-2: #eb6834;
-  --series-3: #1baf7a;
+  --series-gpt: #007aff;
+  --series-claude: #d97757;
+  --series-google: #34c759;
+  --series-p1: #8e5cd9;
+  --series-p2: #e0457b;
+  --series-p3: #d29a00;
+  --series-p4: #0fa3b8;
+  --series-p5: #a2703f;
+  --series-p6: #5b5fe0;
+  --series-p7: #d63b3b;
+  --series-p8: #7a8699;
   --series-other: #c7c7cc;
 }
-.series-1 { --series-color: var(--series-1); }
-.series-2 { --series-color: var(--series-2); }
-.series-3 { --series-color: var(--series-3); }
+.series-gpt { --series-color: var(--series-gpt); }
+.series-claude { --series-color: var(--series-claude); }
+.series-google { --series-color: var(--series-google); }
+.series-p1 { --series-color: var(--series-p1); }
+.series-p2 { --series-color: var(--series-p2); }
+.series-p3 { --series-color: var(--series-p3); }
+.series-p4 { --series-color: var(--series-p4); }
+.series-p5 { --series-color: var(--series-p5); }
+.series-p6 { --series-color: var(--series-p6); }
+.series-p7 { --series-color: var(--series-p7); }
+.series-p8 { --series-color: var(--series-p8); }
 .series-other { --series-color: var(--series-other); }
 
 /* 30 天格子：行高跟着列宽走，每格正方形（和桌面一致） */
@@ -1379,20 +1433,19 @@ body.service-alert[data-view="usage"] footer { display: none; }
 .token-stage.is-week > .heatmap { visibility: hidden; }
 /* 1.1.1：整张图往上提 6px，用掉格子区上方那段空白；区域总大小不变，柱子更高 */
 .week-chart { display: flex; flex-direction: column; margin-top: -6px; overflow: hidden; }
+/* 3.0.0：图例列出每个型号的全名，一行放不下就换行，柱区跟着让出高度（卡片尺寸不变） */
 .week-legend {
   display: flex;
   flex: none;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
-  height: 14px;
+  gap: 2px 12px;
   margin-bottom: 4px;
-  overflow: hidden;
+  line-height: 14px;
   color: var(--label-2);
   font-size: 11px;
-  white-space: nowrap;
 }
-.week-key { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
-.week-key > span { overflow: hidden; text-overflow: ellipsis; }
+.week-key { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .series-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--series-color); }
 .week-plot {
   display: grid;
@@ -1648,9 +1701,17 @@ body.service-alert[data-view="usage"] footer { display: none; }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --series-1: #3987e5;
-    --series-2: #d95926;
-    --series-3: #199e70;
+    --series-gpt: #0a84ff;
+    --series-claude: #d9734f;
+    --series-google: #30d158;
+    --series-p1: #a97ff2;
+    --series-p2: #f0628f;
+    --series-p3: #e6b422;
+    --series-p4: #33c2d6;
+    --series-p5: #c08a5a;
+    --series-p6: #8286f5;
+    --series-p7: #ef5f5f;
+    --series-p8: #9aa5b6;
     --series-other: #636366;
   }
   .token-range::before { background: var(--thumb); }

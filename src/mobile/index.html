@@ -53,6 +53,7 @@
         <nav class="provider-switch" id="providerSwitch" aria-label="模型平台"></nav>
         <nav class="view-switch" aria-label="视图">
           <button class="view-button active" type="button" data-view="usage">用量</button>
+          <button class="view-button" type="button" data-view="reset">重置</button>
           <button class="view-button" type="button" data-view="radar">雷达</button>
           <span class="view-thumb" aria-hidden="true"></span>
         </nav>
@@ -80,7 +81,6 @@
         <nav class="radar-subtabs" id="radarSubtabs" role="tablist" aria-label="雷达内容">
           <button class="radar-subtab active" type="button" role="tab" aria-selected="true" data-radar-view="intelligence">智力</button>
           <button class="radar-subtab" type="button" role="tab" aria-selected="false" data-radar-view="quota">额度</button>
-          <button class="radar-subtab" type="button" role="tab" aria-selected="false" data-radar-view="reset">重置</button>
         </nav>
 
         <section class="radar-subview active" data-radar-view="intelligence">
@@ -141,21 +141,22 @@
             </div>
           </details>
         </section>
+      </section>
 
-        <section class="radar-subview" data-radar-view="reset">
-          <section class="radar-section">
-            <div class="section-head">
-              <h2 id="resetTitle">重置</h2>
-              <span id="resetSource">--</span>
-            </div>
-            <div class="reset-list" id="resetCards"></div>
-          </section>
+      <!-- 3.0.0：重置从雷达里拆出来成为顶层视图（和桌面一致）。GPT、Claude、Google 都有，雷达只有 GPT 有。 -->
+      <section class="view" id="resetView">
+        <section class="radar-section">
+          <div class="section-head">
+            <h2 id="resetTitle">重置</h2>
+            <span id="resetSource">--</span>
+          </div>
+          <div class="reset-list" id="resetCards"></div>
         </section>
       </section>
 
       <footer>
         <span id="footerStatus">只读连接</span>
-        <span>Codex Menu Meter</span>
+        <span>Glaudex</span>
       </footer>
     </main>
 

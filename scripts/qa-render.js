@@ -14,13 +14,13 @@ const [
   statePath,
   provider = 'codex',
   tab = 'usage',
-  outputPath = '/tmp/codex-menu-meter-qa.png',
+  outputPath = '/tmp/glaudex-qa.png',
   motion = '',
   radarView = 'intelligence'
 ] = process.argv.slice(2);
 
 if (!statePath) {
-  console.error('usage: npm run qa:render -- <state.json> [provider] [usage|radar] [output.png] [opening|switch]');
+  console.error('usage: npm run qa:render -- <state.json> [provider] [usage|reset|radar] [output.png] [opening|switch] [intelligence|quota]');
   process.exit(2);
 }
 
@@ -84,8 +84,8 @@ app.whenReady().then(async () => {
       }
     `);
   }
-  await window.webContents.executeJavaScript(`document.querySelector('[data-tab="${tab === 'radar' ? 'radar' : 'usage'}"]').click()`);
-  if (tab === 'radar' && ['intelligence', 'quota', 'reset'].includes(radarView)) {
+  await window.webContents.executeJavaScript(`document.querySelector('[data-tab="${['radar', 'reset'].includes(tab) ? tab : 'usage'}"]').click()`);
+  if (tab === 'radar' && ['intelligence', 'quota'].includes(radarView)) {
     await window.webContents.executeJavaScript(`document.querySelector('[data-radar-view="${radarView}"]').click()`);
   }
   await window.webContents.executeJavaScript(`new Promise((resolve) => {
@@ -93,7 +93,7 @@ app.whenReady().then(async () => {
   })`);
   await new Promise((resolve) => setTimeout(resolve, 420));
   // 首次点击发生在 state:get 返回前时，renderer 还不知道目标 provider；再点一次确保按目标 provider 记住视图。
-  if (tab === 'radar' && ['intelligence', 'quota', 'reset'].includes(radarView)) {
+  if (tab === 'radar' && ['intelligence', 'quota'].includes(radarView)) {
     await window.webContents.executeJavaScript(`document.querySelector('[data-radar-view="${radarView}"]')?.click()`);
     await window.webContents.executeJavaScript(`new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))`);
   }
@@ -107,7 +107,7 @@ app.whenReady().then(async () => {
   }
   // CMM_QA_TOKEN_RANGE=week|month|year|recap：截图前把 Token 活动切到对应范围（按钮点击，和用户操作一样）。
   const tokenRange = ['week', 'month', 'year', 'recap'].includes(process.env.CMM_QA_TOKEN_RANGE) ? process.env.CMM_QA_TOKEN_RANGE : '';
-  if (tokenRange && tab !== 'radar') {
+  if (tokenRange && tab === 'usage') {
     if (keepMotion) {
       // 本机记着上次的范围，目标范围可能已经选中；先切到另一边，保证这次点击是一次真的切换、会播入场动效。
       await window.webContents.executeJavaScript(`document.querySelector('[data-token-range="${tokenRange === 'month' ? 'week' : 'month'}"]')?.click()`);
@@ -119,16 +119,16 @@ app.whenReady().then(async () => {
     await new Promise((resolve) => setTimeout(resolve, Number(process.env.CMM_QA_TOKEN_WAIT_MS) || 900));
   }
   // CMM_QA_OPEN_QUOTA=1：截图前点额度标题行上的明细按钮，5 小时卡和一周卡一起展开。
-  if (process.env.CMM_QA_OPEN_QUOTA === '1' && tab !== 'radar') {
+  if (process.env.CMM_QA_OPEN_QUOTA === '1' && tab === 'usage') {
     await window.webContents.executeJavaScript(`document.getElementById('quotaDetailsToggle')?.click()`);
     await new Promise((resolve) => setTimeout(resolve, 400));
   }
   // CMM_QA_OPEN_TOKEN=1：截图前展开 Token 活动的「统计详情」（单日的按小时分布、1 年某个月、周报的明细，2.0.0）。
-  if (process.env.CMM_QA_OPEN_TOKEN === '1' && tab !== 'radar') {
+  if (process.env.CMM_QA_OPEN_TOKEN === '1' && tab === 'usage') {
     await window.webContents.executeJavaScript(`document.querySelector('.tab-panel.active .token-more > summary')?.click()`);
     await new Promise((resolve) => setTimeout(resolve, 400));
   }
-  if (trendRange && tab !== 'radar') {
+  if (trendRange && tab === 'usage') {
     await window.webContents.executeJavaScript(`(() => {
       const detail = document.querySelector('details[data-detail="usage-trend"]');
       if (detail && !detail.open) detail.querySelector('summary').click();
@@ -138,7 +138,7 @@ app.whenReady().then(async () => {
   }
   // CMM_QA_TOGGLE_QUOTA=N：截图前点 N 次卡片右上角的分组切换按钮（1 等于点一次），验证切换后的展示态。
   const toggleClicks = Number(process.env.CMM_QA_TOGGLE_QUOTA) || 0;
-  if (toggleClicks > 0 && tab !== 'radar') {
+  if (toggleClicks > 0 && tab === 'usage') {
     for (let click = 0; click < toggleClicks; click += 1) {
       const clicked = await window.webContents.executeJavaScript(`(() => {
         const button = document.querySelector('[data-quota-toggle]');
@@ -188,6 +188,8 @@ app.whenReady().then(async () => {
     if (overflow.scroll > overflow.client + 1 && process.env.CMM_QA_ALLOW_SCROLL !== '1') {
       throw new Error(`usage panel requires scrolling: ${JSON.stringify(overflow)}`);
     }
+  }
+  if (tab === 'usage') {
     const trend = await window.webContents.executeJavaScript(`(() => ({
       title: document.getElementById('trendTitle')?.textContent.trim(),
       legend: [...document.querySelectorAll('.trend-legend-item')].map((item) => item.textContent.trim()),

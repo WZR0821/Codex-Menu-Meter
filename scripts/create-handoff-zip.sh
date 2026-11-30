@@ -5,7 +5,7 @@ export LC_ALL=C
 
 VERSION="$(node -p "require('./package.json').version")"
 OUTPUT_DIR="${1:-dist}"
-PACKAGE_NAME="Codex-Menu-Meter-${VERSION}-Developer-Handoff"
+PACKAGE_NAME="Glaudex-${VERSION}-Developer-Handoff"
 STAGE="$(mktemp -d /tmp/cmm-handoff.XXXXXX)"
 PACKAGE_ROOT="$STAGE/$PACKAGE_NAME"
 
