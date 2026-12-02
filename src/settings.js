@@ -67,7 +67,12 @@ const providerEls = Object.fromEntries(PROVIDERS.OPTIONAL_PROVIDER_IDS.map((id) 
 }]));
 
 let currentSettings = null;
+// 第 08 项：最后一次从主进程拿到的已保存状态、还在路上的改动、没存上的改动。
+let savedSettings = null;
+let inFlightPatches = [];
+let failedPatch = null;
 let appVersion = '';
+let appName = 'Glaudex';
 let scrollEdgeLock = null;
 let mobileRenderToken = 0;
 let cloudSyncRenderToken = 0;
@@ -153,13 +158,7 @@ function renderUpdates(settings) {
 }
 
 function updateProvider(id, patch) {
-  const current = currentSettings?.providerSettings || {};
-  updateSetting({
-    providerSettings: {
-      ...current,
-      [id]: { ...current[id], ...patch }
-    }
-  });
+  return updateSetting({ providerSettings: { [id]: patch } });
 }
 els.refreshData.addEventListener('click', refreshData);
 els.openRadar.addEventListener('click', () => runAction('opened', () => window.codexMeter.openRadar()));
@@ -179,10 +178,20 @@ els.pushCloudSync.addEventListener('click', () => runCloudSyncAction('synced', a
 els.resetCloudSync.addEventListener('click', resetCloudSyncPairing);
 els.scroll.addEventListener('wheel', handleSettingsWheel, { passive: true });
 
-window.codexMeter.onSettings(render);
-window.codexMeter.getSettings().then(render);
-window.codexMeter.getVersion().then((version) => {
+// 主进程推来的总是已保存的状态；还在路上的改动叠在上面再画。
+function receiveSettings(snapshot) {
+  savedSettings = snapshot;
+  render(withPendingChanges(snapshot));
+}
+window.codexMeter.onSettings(receiveSettings);
+window.codexMeter.getSettings().then(receiveSettings);
+// 版本行的软件名取自应用元数据（第 14 项），不在文案里写死。
+Promise.all([
+  window.codexMeter.getVersion(),
+  window.codexMeter.getAppName?.() ?? Promise.resolve('')
+]).then(([version, name]) => {
   appVersion = version || '';
+  appName = name || appName;
   applyLanguage(els.language.value);
 });
 
@@ -284,12 +293,71 @@ async function resetCloudSyncPairing() {
   });
 }
 
-async function updateSetting(patch) {
-  els.saveState.textContent = T('saving');
-  currentSettings = await window.codexMeter.updateSettings({ ...currentSettings, ...patch });
-  render(currentSettings);
-  els.saveState.textContent = T('synced');
+// 修复手册第 08 项：只把这一次改的字段发给主进程（平台开关按平台 id 发），主进程排队合并、原子写盘后才回已保存的状态。
+// 前一笔还没回来时又改了别的：用回来的已保存状态重画时，把还在路上的改动叠上去，界面上不会先跳回去。
+// 写盘失败：界面回到已保存的值，状态栏写「保存失败 · 点此重试」，点一下把没存上的改动再发一次。
+
+function mergePatch(base, patch) {
+  const next = { ...(base || {}), ...patch };
+  if (base?.providerSettings || patch?.providerSettings) {
+    next.providerSettings = { ...(base?.providerSettings || {}) };
+    for (const [id, value] of Object.entries(patch?.providerSettings || {})) {
+      next.providerSettings[id] = { ...(next.providerSettings[id] || {}), ...value };
+    }
+  }
+  return next;
 }
+
+function withPendingChanges(snapshot) {
+  return inFlightPatches.reduce((view, job) => mergePatch(view, job.patch), snapshot);
+}
+
+async function updateSetting(patch) {
+  const job = { patch };
+  inFlightPatches.push(job);
+  setSaveFailed(false);
+  els.saveState.textContent = T('saving');
+  try {
+    const snapshot = await window.codexMeter.updateSettings(patch);
+    inFlightPatches = inFlightPatches.filter((item) => item !== job);
+    savedSettings = snapshot;
+    render(withPendingChanges(snapshot));
+    if (!inFlightPatches.length && !failedPatch) els.saveState.textContent = T('synced');
+    return true;
+  } catch {
+    inFlightPatches = inFlightPatches.filter((item) => item !== job);
+    failedPatch = mergePatch(failedPatch, patch);
+    const base = savedSettings || currentSettings;
+    if (base) render(withPendingChanges(base));
+    setSaveFailed(true);
+    return false;
+  }
+}
+
+function setSaveFailed(failed) {
+  els.saveState.classList.toggle('failed', failed);
+  if (failed) {
+    els.saveState.textContent = T('settingsSaveFailed');
+    els.saveState.setAttribute('role', 'button');
+    els.saveState.tabIndex = 0;
+  } else {
+    els.saveState.removeAttribute('role');
+    els.saveState.removeAttribute('tabindex');
+  }
+}
+
+function retryFailedSave() {
+  if (!failedPatch || !els.saveState.classList.contains('failed')) return;
+  const patch = failedPatch;
+  failedPatch = null;
+  updateSetting(patch);
+}
+els.saveState.addEventListener('click', retryFailedSave);
+els.saveState.addEventListener('keydown', (event) => {
+  if (event.key !== 'Enter' && event.key !== ' ') return;
+  event.preventDefault();
+  retryFailedSave();
+});
 
 async function testWebhook() {
   const url = els.webhookUrl.value.trim();
@@ -300,7 +368,7 @@ async function testWebhook() {
   els.testWebhook.disabled = true;
   els.saveState.textContent = T('refreshing');
   try {
-    if (url !== (currentSettings?.webhookUrl || '')) await updateSetting({ webhookUrl: url });
+    if (url !== (currentSettings?.webhookUrl || '') && !await updateSetting({ webhookUrl: url })) return;
     const result = await window.codexMeter.testWebhook(url);
     els.saveState.textContent = result?.ok ? T('webhookSent') : (result?.error || T('webhookFailed'));
   } catch (error) {
@@ -466,10 +534,11 @@ function applyTailscaleState(runtime) {
 function applyLanguage(language) {
   document.documentElement.lang = I18N.normalizeLanguage(language);
   els.i18n.forEach((node) => {
-    node.textContent = T(node.dataset.i18n);
+    node.textContent = T(node.dataset.i18n, { name: appName });
   });
   if (els.appMeta) {
-    els.appMeta.textContent = appVersion ? `${T('subtitle')} · v${appVersion}` : T('subtitle');
+    const subtitle = T('subtitle', { name: appName });
+    els.appMeta.textContent = appVersion ? `${subtitle} · v${appVersion}` : subtitle;
   }
   for (const id of PROVIDERS.OPTIONAL_PROVIDER_IDS) {
     const key = providerEls[id]?.key;

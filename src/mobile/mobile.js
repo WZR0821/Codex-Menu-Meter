@@ -132,6 +132,8 @@ const TEXT = {
     providerPrimary: '全部',
     switchQuotaGroupTip: '点击切换到 {next}',
     noReset: '暂无重置时间',
+    staleFooter: '这次没读到 · 显示 {time} 的数',
+    staleFooterNoTime: '这次没读到 · 显示上次的数',
     today: '今日 Token',
     total: '近 30 天',
     totalWeek: '近 7 天',
@@ -200,6 +202,7 @@ const TEXT = {
     trendUsed: '{label} {value}%',
     trendReadout: '{time} 已用：{values}',
     trendLabel: '近 24 小时已用额度曲线',
+    trendToggle: '额度曲线',
     serviceLevel_maintenance: '维护中',
     serviceLevel_minor: '性能下降',
     serviceLevel_major: '部分故障',
@@ -338,6 +341,8 @@ const TEXT = {
     providerPrimary: 'All',
     switchQuotaGroupTip: 'Tap to switch to {next}',
     noReset: 'No reset time',
+    staleFooter: 'Not read this time · showing {time}',
+    staleFooterNoTime: 'Not read this time · showing last value',
     today: 'Today',
     total: 'Last 30 days',
     totalWeek: 'Last 7 days',
@@ -405,6 +410,7 @@ const TEXT = {
     trendUsed: '{label} {value}%',
     trendReadout: '{time} used: {values}',
     trendLabel: 'Quota used over the last 24 hours',
+    trendToggle: 'Quota curve',
     serviceLevel_maintenance: 'Maintenance',
     serviceLevel_minor: 'Degraded',
     serviceLevel_major: 'Partial outage',
@@ -543,6 +549,8 @@ const TEXT = {
     providerPrimary: 'すべて',
     switchQuotaGroupTip: 'タップして {next} に切替',
     noReset: 'リセット時刻なし',
+    staleFooter: '今回は取得できず · {time} の値',
+    staleFooterNoTime: '今回は取得できず · 前回の値',
     today: '今日の Token',
     total: '直近 30 日',
     totalWeek: '直近 7 日',
@@ -610,6 +618,7 @@ const TEXT = {
     trendUsed: '{label} {value}%',
     trendReadout: '{time} 使用：{values}',
     trendLabel: '直近 24 時間の使用量の推移',
+    trendToggle: '使用量の推移',
     serviceLevel_maintenance: 'メンテナンス中',
     serviceLevel_minor: 'パフォーマンス低下',
     serviceLevel_major: '一部障害',
@@ -619,6 +628,7 @@ const TEXT = {
 };
 
 const els = {
+  paceToggle: document.getElementById('paceToggle'),
   connectionLabel: document.getElementById('connectionLabel'),
   refreshButton: document.getElementById('refreshButton'),
   providerSwitch: document.getElementById('providerSwitch'),
@@ -1180,6 +1190,7 @@ function render() {
     return;
   }
   els.paceCard.hidden = true;
+  els.paceToggle.hidden = true;
   if (activeView === 'reset') {
     renderSection('reset', [providerData.usage, minuteStamp()], () => renderResetView(providerData.usage));
     return;
@@ -1366,8 +1377,10 @@ function renderUsage(usageSlice, activitySlice) {
   const attribution = isExtra
     ? ''
     : CARDS.attributionHtml(CARDS.attributionModel(attributionWindow, attributionActivity), { lang });
+  // Claude 本周按入口拆分（3.0.2），和桌面同一份。
+  const surfaces = isExtra ? '' : CARDS.surfaceBreakdownHtml(usageSlice?.data?.surfaceBreakdown, { lang });
   const markup = cards.length || slimRows.length
-    ? `${cards.join('')}${slimRows.length ? `<div class="quota-slim-rows${compact ? ' compact' : ''}">${slimRows.join('')}</div>` : ''}${attribution}`
+    ? `${cards.join('')}${slimRows.length ? `<div class="quota-slim-rows${compact ? ' compact' : ''}">${slimRows.join('')}</div>` : ''}${attribution}${surfaces}`
     : '';
   updateHtml(els.quotaGrid, markup || empty(usageSlice?.error));
 }
@@ -1387,6 +1400,13 @@ function remainingPercentOf(windowValue) {
 }
 
 function quotaFooter(windowValue) {
+  // 这次没读出来、沿用上次值的窗口：写明是几点的数（3.0.2）。
+  if (windowValue.stale) {
+    const asOf = Number(windowValue.asOf);
+    if (!Number.isFinite(asOf) || asOf <= 0) return T('staleFooterNoTime');
+    const date = new Date(asOf);
+    return T('staleFooter', { time: `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}` });
+  }
   if (windowValue.resetAt) return formatReset(windowValue.resetAt);
   return T(windowValue.inactive ? 'inactiveFooter' : 'noReset');
 }
@@ -1701,7 +1721,7 @@ function renderPaceCard(usage, history) {
   const icon = ['warning', 'serious', 'critical'].includes(line.tier)
     ? `<i class="pace-icon tier-${line.tier}" aria-hidden="true">▲</i>`
     : '';
-  miniTrendModel = { points, series, start, defaultHtml: `${icon}<span>${escapeHtml(line.text)}</span>` };
+  miniTrendModel = { points, series, start, summary: line.text, defaultHtml: `${icon}<span>${escapeHtml(line.text)}</span>` };
   card.dataset.ready = '1';
   updateHtml(card, `
     <div class="pace-line" aria-live="polite">${miniTrendModel.defaultHtml}</div>
@@ -1762,16 +1782,28 @@ function hideMiniTrendReadout(event) {
   else miniTrendRestoreTimer = window.setTimeout(restore, 1500);
 }
 
-// 先放出来量一次：整页超出一屏就收起（小屏、展开明细、有故障横幅时）。
+// 修复手册第 10 项：一屏放得下就整张显示；放不下（小屏、展开了明细、有故障横幅）时不再整张藏掉，
+// 留一行「额度曲线 · 摘要」的展开入口，点开后曲线接在下面、整页自然滚动。旋转屏幕、展开收起明细后重新量。
+let compactPaceOpen = false;
+els.paceToggle.addEventListener('click', () => {
+  compactPaceOpen = !compactPaceOpen;
+  fitPaceCard();
+  if (compactPaceOpen) els.paceCard.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+});
 function fitPaceCard() {
   const card = els.paceCard;
-  if (!card) return;
-  if (activeView !== 'usage' || card.dataset.ready !== '1') {
-    card.hidden = true;
-    return;
-  }
-  card.hidden = false;
-  if (document.documentElement.scrollHeight > window.innerHeight + 1) card.hidden = true;
+  const toggle = els.paceToggle;
+  if (!card || !toggle) return;
+  toggle.hidden = true;
+  card.hidden = activeView !== 'usage' || card.dataset.ready !== '1';
+  if (card.hidden) return;
+  if (document.documentElement.scrollHeight <= window.innerHeight + 1) return;
+  toggle.hidden = false;
+  card.hidden = !compactPaceOpen;
+  const summary = miniTrendModel?.summary || '';
+  updateHtml(toggle, `<span class="pace-disclosure-title">${escapeHtml(T('trendToggle'))}</span>${summary ? `<small>${escapeHtml(summary)}</small>` : ''}`);
+  toggle.setAttribute('aria-expanded', String(compactPaceOpen));
+  toggle.setAttribute('aria-label', summary ? `${T('trendToggle')} · ${summary}` : T('trendToggle'));
 }
 
 // 卡片右上角箭头点开的明细：具体的重置时刻，加上同一周期内的本机 Token 用量。
@@ -1901,7 +1933,7 @@ function renderActivity(activitySlice) {
           data-day="${escapeHtml(day.day)}"
           data-level="${dayLevels[index]}"
           aria-label="${escapeHtml(day.day)}"
-        >${escapeHtml(day.day.slice(-2).replace(/^0/, ''))}</button>
+        >${escapeHtml(day.day.endsWith('-01') ? String(Number(day.day.slice(5, 7))) + '/1' : String(Number(day.day.slice(-2))))}</button>
       `).join('')}
     </div>
     ${chartView ? CARDS.chartHtml(view, {
@@ -2404,6 +2436,9 @@ function normalizeModelKey(value) {
 
 // 型号写法和桌面一致（token-week.js）：claude-opus-5-5 → Opus 5.5，gpt-6.2-astra → GPT-6.2 Astra。
 function formatModelName(value) {
+  // 快照太大时折叠的型号（第 09 项），和「未知型号」分开写。
+  if (value === 'glaudex:folded-models') return CARDS.text(lang, 'modelsFolded');
+  if (value === 'glaudex:cowork-estimate') return CARDS.text(lang, 'modelCoworkEstimate');
   return TOKEN_WEEK.formatModelName(value) || 'Model';
 }
 

@@ -70,12 +70,14 @@ async function readCompressedTranscript(file, stat, cache, parseLines, { chunkSi
 
 async function readTranscriptFile(file, cache, parseLines, {
   chunkSize = DEFAULT_CHUNK_SIZE,
-  retainFromTs = null
+  retainFromTs = null,
+  strict = false
 } = {}) {
   let stat;
   try {
     stat = await fs.stat(file);
-  } catch {
+  } catch (error) {
+    if (strict) throw error;
     return [];
   }
 
@@ -124,7 +126,8 @@ async function readTranscriptFile(file, cache, parseLines, {
       pending = Buffer.from(combined.subarray(lastNewline + 1));
       offset = position - pending.length;
     }
-  } catch {
+  } catch (error) {
+    if (strict) throw error;
     return canAppend ? cached.entries : [];
   } finally {
     await handle?.close().catch(() => {});
@@ -145,12 +148,14 @@ async function readTranscriptFile(file, cache, parseLines, {
 
 // 只读一遍、不进缓存：历史回填（2.0.0）用它把窗口外的旧日志也过一遍，读完就丢。
 // 明文日志照常分块读，压缩档流式解压，几百 MB 的会话也不会整份进内存。
-async function readTranscriptOnce(file, parseLines, { chunkSize = DEFAULT_CHUNK_SIZE } = {}) {
-  if (!isCompressedTranscript(file)) return readTranscriptFile(file, new Map(), parseLines, { chunkSize });
+async function readTranscriptOnce(file, parseLines, { chunkSize = DEFAULT_CHUNK_SIZE, strict = false } = {}) {
+  if (!isCompressedTranscript(file)) return readTranscriptFile(file, new Map(), parseLines, { chunkSize, strict });
+  if (!zstdAvailable && strict) throw new Error("Zstandard unavailable");
   if (!zstdAvailable) return [];
   try {
     return await parseCompressedFile(file, parseLines, chunkSize);
-  } catch {
+  } catch (error) {
+    if (strict) throw error;
     return [];
   }
 }

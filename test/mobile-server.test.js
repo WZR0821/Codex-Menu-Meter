@@ -133,6 +133,37 @@ test('mobile payload keeps reset credit details from both providers', () => {
   assert.equal(createMobilePayload(state).providers.claude.usage.data.resetCredits.unavailableReason, 'surface');
 });
 
+test('mobile payload carries the Claude per-surface weekly breakdown (3.0.2, Cowork)', () => {
+  const state = sampleState();
+  state.claudeUsage = {
+    status: 'ok',
+    data: {
+      primaryWindow: { remainingPercent: 70, resetAt: 5000 },
+      secondaryWindow: { remainingPercent: 88, resetAt: 9000 },
+      surfaceBreakdown: {
+        asOf: 1000,
+        windowStart: 500,
+        rows: [
+          { key: 'claude_code', label: 'Claude Code', sharePercent: 56, limitPercent: 7, secret: 'x' },
+          { key: 'cowork', label: 'Cowork', sharePercent: 44, limitPercent: 6 },
+          { key: '', label: 'nameless', sharePercent: 1, limitPercent: 1 },
+          { key: 'chat', label: 'Chats', sharePercent: null, limitPercent: null }
+        ]
+      }
+    }
+  };
+  assert.deepEqual(createMobilePayload(state).providers.claude.usage.data.surfaceBreakdown, {
+    asOf: 1000,
+    windowStart: 500,
+    rows: [
+      { key: 'claude_code', label: 'Claude Code', sharePercent: 56, limitPercent: 7 },
+      { key: 'cowork', label: 'Cowork', sharePercent: 44, limitPercent: 6 }
+    ]
+  });
+  state.claudeUsage.data.surfaceBreakdown = null;
+  assert.equal(createMobilePayload(state).providers.claude.usage.data.surfaceBreakdown, null);
+});
+
 test('mobile payload carries stored daily summaries and weekly attribution for the long-range views (2.0.0)', () => {
   const state = sampleState();
   const data = state.tokenActivity.data;
@@ -166,7 +197,7 @@ test('mobile payload carries stored daily summaries and weekly attribution for t
   assert.equal(activity.history.days.length, 340);
   const stored = activity.history.days.at(-1);
   assert.equal(stored.tokens, 399);
-  assert.equal(stored.models.length, 6);
+  assert.equal(stored.models.length, 9);
   assert.equal(stored.projects, undefined);
   assert.equal(stored.value, undefined);
   assert.deepEqual(activity.windows.week.attribution.projects, [
@@ -413,4 +444,61 @@ test('local-only scope rejects requests forwarded by a proxy', async (context) =
     headers: { Authorization: `Bearer ${token}`, 'X-Forwarded-For': '100.101.102.103' }
   });
   assert.equal(proxied.status, 403);
+});
+
+// 修复手册第 09 项。
+test('phone snapshots keep every named model, so named totals match the desktop', () => {
+  const state = sampleState();
+  const data = state.tokenActivity.data;
+  data.days = [{
+    day: '2026-11-30', tokens: 2_600, ioTokens: 1, inputTokens: 1, cachedInputTokens: 0, threads: 1, costUsd: 0,
+    // 25 个型号各 100，外加日志里真没记型号的 100（不在 models 里）。
+    models: Array.from({ length: 25 }, (_, index) => ({ model: `m${index}`, value: 100, costUsd: 0 }))
+  }];
+  data.history = {
+    status: 'ready',
+    coverageStart: '2026-10-01',
+    days: [{ day: '2026-10-01', tokens: 700, models: Array.from({ length: 7 }, (_, index) => ({ model: `h${index}`, value: 100 })) }]
+  };
+  const activity = createMobilePayload(state).providers.codex.activity.data;
+  const recent = activity.days.at(-1);
+  assert.equal(recent.models.length, 25);
+  assert.equal(recent.models.reduce((sum, model) => sum + model.value, 0), 2_500);
+  assert.equal(recent.tokens - 2_500, 100);
+  assert.equal(activity.history.days[0].models.length, 7);
+});
+
+test('an oversized cloud snapshot folds only the smallest models into a labelled entry', async () => {
+  const { FOLDED_MODELS_KEY, foldPayloadModels } = require('../src/mobile-server');
+  const crypto = require('../src/mobile/cloud-sync-crypto.js');
+  const state = sampleState();
+  const data = state.tokenActivity.data;
+  const longName = (index) => `gpt-very-long-experimental-model-name-${String(index).padStart(3, '0')}-preview-2026-12-01`;
+  data.history = {
+    status: 'ready',
+    coverageStart: '2025-12-01',
+    days: Array.from({ length: 340 }, (_, day) => {
+      const date = new Date(Date.UTC(2025, 11, 1) + day * 86_400_000).toISOString().slice(0, 10);
+      return { day: date, tokens: 61_770 + 77, models: Array.from({ length: 60 }, (_, index) => ({ model: longName(index), value: 1_000 + index, costUsd: 0.01 })) };
+    })
+  };
+  const payload = createMobilePayload(state);
+  const credentials = crypto.createCredentials();
+  const LIMIT = 1024 * 1024 - 8 * 1024;
+  const size = async (value) => Buffer.byteLength(JSON.stringify(await crypto.encryptPayload(value, credentials, 1_800_000_000_000)));
+  assert.ok(await size(payload) > LIMIT, 'fixture should exceed the cloud limit');
+  const folded = foldPayloadModels(payload, 6);
+  assert.ok(await size(folded) <= LIMIT);
+  assert.equal(folded.foldedModels, true);
+  const day = folded.providers.codex.activity.data.history.days[0];
+  const original = payload.providers.codex.activity.data.history.days[0];
+  assert.equal(day.models.length, 7);
+  const foldedEntry = day.models.find((model) => model.model === FOLDED_MODELS_KEY);
+  assert.equal(foldedEntry.folded, 54);
+  // 折叠前后具名合计一样，没记型号的 77 照旧在 models 之外（显示为未知），不会和折叠的混在一起。
+  const sum = (models) => models.reduce((total, model) => total + model.value, 0);
+  assert.equal(sum(day.models), sum(original.models));
+  assert.equal(day.tokens - sum(day.models), 77);
+  // 原快照没有被改动。
+  assert.equal(original.models.length, 60);
 });

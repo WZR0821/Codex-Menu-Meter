@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('codexMeter', {
   reconnectClaude: () => ipcRenderer.invoke('claude:reconnect'),
   getSettings: () => ipcRenderer.invoke('settings:get'),
   getVersion: () => ipcRenderer.invoke('app:version'),
+  getAppName: () => ipcRenderer.invoke('app:name'),
   updateSettings: (settings) => ipcRenderer.invoke('settings:update', settings),
   testWebhook: (url) => ipcRenderer.invoke('alerts:test-webhook', url),
   openMobile: () => ipcRenderer.invoke('mobile:open'),

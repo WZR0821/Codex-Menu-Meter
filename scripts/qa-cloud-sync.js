@@ -11,7 +11,23 @@ const {
 
 const baseUrl = String(process.env.CMM_SYNC_QA_URL || 'http://127.0.0.1:8787').replace(/\/+$/, '');
 const fixturePath = path.join(__dirname, '..', 'test', 'fixtures', 'qa-state.json');
-const outputPath = path.resolve(process.argv[2] || path.join(__dirname, '..', 'dist', 'mobile-cloud-qa.png'));
+const { exitUsage, freshOutputDir, parseArgs, QaUsageError, resolveOutputFile, writePng } = require('./qa-output');
+
+// 3.0.2：和其他 QA 脚本一样走 qa-output.js——只取脚本路径后面的参数，输出只能是 .png、不能落进源码目录，
+// 主图和 -pairing 图在开窗口前一起核对；没给输出时写进新建的临时目录。
+const USAGE = 'usage: npm run qa:cloud -- [output.png] [--output <file.png>]';
+let outputPath;
+let pairingPath;
+try {
+  const { options, positional } = parseArgs(__filename, { values: ['output'] });
+  if (positional.length > 1) throw new QaUsageError(`too many arguments: ${positional.slice(1).join(' ')}`);
+  if (options.output && positional[0]) throw new QaUsageError(`output given twice: ${positional[0]} and --output ${options.output}`);
+  outputPath = resolveOutputFile(options.output || positional[0] || path.join(freshOutputDir('glaudex-cloud'), 'mobile-cloud-qa.png'));
+  const parsed = path.parse(outputPath);
+  pairingPath = resolveOutputFile(path.join(parsed.dir, `${parsed.name}-pairing${parsed.ext}`));
+} catch (error) {
+  exitUsage(error, USAGE);
+}
 
 app.on('window-all-closed', () => {});
 
@@ -87,10 +103,8 @@ app.whenReady().then(async () => {
     if (unpaired.mode !== 'cloud' || !unpaired.visible || !unpaired.unpaired) {
       throw new Error(`cloud pairing gate failed: ${JSON.stringify(unpaired)}`);
     }
-    await fs.mkdir(path.dirname(outputPath), { recursive: true });
     const pairingImage = await window.webContents.capturePage();
-    const parsedOutput = path.parse(outputPath);
-    await fs.writeFile(path.join(parsedOutput.dir, `${parsedOutput.name}-pairing${parsedOutput.ext}`), pairingImage.toPNG());
+    writePng(pairingPath, pairingImage);
 
     const pairingCode = createPairingCode(credentials);
     await window.loadURL('about:blank');
@@ -114,7 +128,7 @@ app.whenReady().then(async () => {
     }
 
     const image = await window.webContents.capturePage();
-    await fs.writeFile(outputPath, image.toPNG());
+    writePng(outputPath, image);
 
     await window.loadURL(`${baseUrl}/mobile/`);
     await waitForReady(window);

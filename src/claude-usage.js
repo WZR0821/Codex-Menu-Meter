@@ -34,8 +34,12 @@ function normalizeClaudeWindow(windowValue) {
     || (typeof used === 'string' && !used.trim()) || !Number.isFinite(Number(used))) return null;
   const usedPercent = clamp(Math.round(Number(used)), 0, 100);
   const resetAt = parseClaudeTimestamp(windowValue.resets_at);
+  // 两位小数的已用百分比（utilization_precise / percent_precise）：Cowork 估算按份额折点数时用（3.0.2）。
+  const preciseRaw = windowValue.utilization_precise ?? windowValue.percent_precise;
+  const precise = preciseRaw === null || preciseRaw === undefined || preciseRaw === '' ? NaN : Number(preciseRaw);
   return {
     usedPercent,
+    ...(Number.isFinite(precise) ? { usedPrecise: clamp(precise, 0, 100) } : {}),
     remainingPercent: clamp(100 - usedPercent, 0, 100),
     resetAt,
     inactive: !resetAt && usedPercent === 0
@@ -54,6 +58,42 @@ function scopedLimitName(limit) {
   const scope = limit?.scope || {};
   const pick = (value) => (typeof value === 'string' ? value : value?.display_name || value?.id || '');
   return String(pick(scope.model) || pick(scope.surface) || '').trim();
+}
+
+// 本周按入口拆分（3.0.2）：seven_day_breakdown.rows 是 Claude Code、对话、Cowork、其他各占本周用量的百分比
+// （percent）和各占周额度的百分比（percent_of_limit）。在云端跑的 Cowork 不在本机日志里，只能从这里看到。
+const SURFACE_KEY = /^[a-z0-9_-]{1,40}$/;
+
+function finitePercent(value) {
+  if (value === null || value === undefined || (typeof value === 'string' && !value.trim())) return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? clamp(number, 0, 100) : null;
+}
+
+function normalizeClaudeSurfaceBreakdown(raw) {
+  const rows = Array.isArray(raw?.rows) ? raw.rows : [];
+  const seen = new Set();
+  const out = [];
+  for (const row of rows) {
+    const key = String(row?.key || '').trim().toLowerCase();
+    if (!SURFACE_KEY.test(key) || seen.has(key)) continue;
+    const share = finitePercent(row.percent);
+    const ofLimit = finitePercent(row.percent_of_limit);
+    if (share === null && ofLimit === null) continue;
+    seen.add(key);
+    out.push({
+      key,
+      label: String(row.display_name || '').trim().slice(0, 40) || key,
+      sharePercent: share,
+      limitPercent: ofLimit
+    });
+  }
+  if (!out.length) return null;
+  return {
+    asOf: parseClaudeTimestamp(raw.as_of),
+    windowStart: parseClaudeTimestamp(raw.window_started_at),
+    rows: out
+  };
 }
 
 function normalizeClaudeOfficialUsage(raw, { planType = null } = {}) {
@@ -89,7 +129,8 @@ function normalizeClaudeOfficialUsage(raw, { planType = null } = {}) {
     secondaryWindow: secondary,
     extraWindows,
     limitReached: [primary, secondary, ...extraWindows].some((item) => item && item.usedPercent >= 100),
-    resetCredits: normalizeClaudeResetCredits(raw?.cedar_ember)
+    resetCredits: normalizeClaudeResetCredits(raw?.cedar_ember),
+    surfaceBreakdown: normalizeClaudeSurfaceBreakdown(raw?.seven_day_breakdown)
   };
 }
 
@@ -163,5 +204,6 @@ module.exports = {
   normalizeClaudeWindow,
   normalizeClaudeOfficialUsage,
   normalizeClaudeResetCredits,
+  normalizeClaudeSurfaceBreakdown,
   resolveClaudePlan
 };

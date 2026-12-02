@@ -521,3 +521,14 @@ select:focus {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* 3.0.2：保存失败时状态栏可点重试。 */
+.save-state.failed {
+  color: #c62828;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+body.settings-surface.light-theme.apple-theme .save-state.failed { color: #d70015; }
+body.settings-surface.dark-theme .save-state.failed,
+body.settings-surface.dark-theme.apple-theme .save-state.failed { color: #ff6961; }

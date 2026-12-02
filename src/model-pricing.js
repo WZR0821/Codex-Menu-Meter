@@ -110,6 +110,48 @@ function promptClassOf(promptTokens) {
   return result;
 }
 
+// 存档分档的边界（3.0.2）：内置门槛加上当前价格表里出现过的所有分档门槛。
+// 记录时用这些边界分档，改价或价格表新增门槛后，档内没有新门槛的仍能精确重算，有的标成估算。
+let boundaryCache = null;
+
+function promptBoundaries() {
+  if (boundaryCache) return boundaryCache;
+  const set = new Set(PROMPT_CLASSES);
+  const addTiers = (price) => {
+    for (const tier of price?.tiers || []) {
+      const above = Number(tier?.above);
+      if (Number.isFinite(above) && above > 0) set.add(above);
+    }
+  };
+  for (const [, price] of MODEL_PRICES) addTiers(price);
+  for (const price of Object.values(dynamicPrices?.models || {})) addTiers(price);
+  boundaryCache = [...set].sort((a, b) => a - b);
+  return boundaryCache;
+}
+
+// 提示长度所在的档：(lo, hi]。分档规则和 tierFor 一致：超过门槛（>）才进上一档。
+function promptBucketOf(promptTokens) {
+  const value = Number(promptTokens) || 0;
+  const boundaries = promptBoundaries();
+  let lo = 0;
+  let hi = Infinity;
+  for (const boundary of boundaries) {
+    if (value > boundary) lo = boundary;
+    else {
+      hi = boundary;
+      break;
+    }
+  }
+  if (hi <= lo) hi = Infinity;
+  return { lo, hi };
+}
+
+// 某型号的分档门槛（升序）；没有分档或没有价格时为空。
+function priceThresholds(model) {
+  const price = priceForModel(model);
+  return (price?.tiers || []).map((tier) => Number(tier.above)).filter(Number.isFinite).sort((a, b) => a - b);
+}
+
 function tierFor(price, promptTokens) {
   let chosen = price;
   for (const tier of price.tiers || []) {
@@ -240,6 +282,7 @@ function normalizeLiteLlmTable(raw) {
 // table：normalizeLiteLlmTable 的结果，加上 fetchedAt（毫秒）。传 null 退回只用内置表。
 function setDynamicPrices(table) {
   dynamicPrices = table?.models && Object.keys(table.models).length ? table : null;
+  boundaryCache = null;
 }
 
 function localIsoDate(ms) {
@@ -260,6 +303,9 @@ module.exports = {
   MODEL_PRICES,
   priceForModel,
   promptClassOf,
+  promptBoundaries,
+  promptBucketOf,
+  priceThresholds,
   componentsCostUsd,
   entryCostUsd,
   entryPromptTokens,

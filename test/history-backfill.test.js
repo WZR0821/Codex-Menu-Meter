@@ -1,0 +1,107 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { backfillFiles, historyScanNeeded } = require('../src/history-backfill.js');
+const { normalizeStore, summarizeDayRecord } = require('../src/daily-store.js');
+
+// 修复手册第 04 项：补入的旧日志要参与历史统计；读失败显示待补全，换回好文件后补齐。
+const DAY = 86_400_000;
+const NOW = new Date(2026, 11, 2, 12).getTime();
+const OLD_TS = NOW - 60 * DAY;
+const OLD_DAY = (() => { const d = new Date(OLD_TS); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })();
+const CUTOFF_DAY = '2026-11-03';
+
+function entry(tokens, extra = {}) {
+  return { ts: OLD_TS, model: 'gpt-6-sol', sessionId: 's1', baseInputTokens: tokens, cacheWrite5mTokens: 0, cacheWrite1hTokens: 0, cachedInputTokens: 0, outputTokens: 0, ...extra };
+}
+
+// 假的文件系统：files[path] = { size, mtimeMs, entries | error }
+function fakeFs(files) {
+  return {
+    stat: async (file) => {
+      if (!files[file]) throw new Error('ENOENT');
+      return { size: files[file].size, mtimeMs: files[file].mtimeMs };
+    },
+    read: async (file) => {
+      if (files[file].error) throw new Error('corrupt');
+      return files[file].entries.map((item) => ({ ...item }));
+    }
+  };
+}
+
+function run(providerStore, files, extra = {}) {
+  const fs = fakeFs(files);
+  return backfillFiles(providerStore, Object.keys(files), {
+    cutoffDay: CUTOFF_DAY,
+    ingest: { provider: 'codex', fromTs: 0 },
+    stat: fs.stat,
+    read: fs.read,
+    // 同一会话移动到归档、压缩成 .zst 后来源名不变。
+    sourceOf: (file) => `codex:${file.split('/').pop().replace(/\.jsonl(\.zst)?$/, '')}`,
+    prepare: (raw, file) => raw.map((item) => ({ ...item, source: `codex:${file.split('/').pop().replace(/\.jsonl(\.zst)?$/, '')}` })),
+    ...extra
+  });
+}
+
+function total(providerStore) {
+  const record = providerStore.days[OLD_DAY];
+  return record ? summarizeDayRecord(OLD_DAY, record).tokens : 0;
+}
+
+test('empty scan first, then a 60-day-old log appears: its 100 tokens are added and stay 100', async () => {
+  const store = normalizeStore(null).providers.codex;
+  let result = await run(store, {});
+  assert.equal(result.complete, true);
+  assert.equal(total(store), 0);
+  const files = { '/s/rollout-a.jsonl': { size: 10, mtimeMs: 1, entries: [entry(100)] } };
+  result = await run(store, files);
+  assert.equal(result.changed, true);
+  assert.equal(total(store), 100);
+  // 再刷新、再「重启」（存档读回来）都还是 100。
+  result = await run(store, files);
+  assert.equal(result.changed, false);
+  const reloaded = normalizeStore(JSON.parse(require('../src/daily-store.js').serializeStore({ version: 2, providers: { codex: store } }))).providers.codex;
+  await run(reloaded, files);
+  assert.equal(total(reloaded), 100);
+});
+
+test('a file that cannot be read leaves the history pending and is read once it is fixed', async () => {
+  const store = normalizeStore(null).providers.codex;
+  const files = { '/archived/rollout-b.jsonl.zst': { size: 5, mtimeMs: 1, error: true } };
+  let result = await run(store, files);
+  assert.equal(result.complete, false);
+  assert.equal(Object.keys(store.scanned).length, 0);
+  files['/archived/rollout-b.jsonl.zst'] = { size: 6, mtimeMs: 2, entries: [entry(100, { sessionId: 'b' })] };
+  result = await run(store, files);
+  assert.equal(result.complete, true);
+  assert.equal(total(store), 100);
+});
+
+test('an empty but readable file is recorded as scanned, unlike a failed one', async () => {
+  const store = normalizeStore(null).providers.codex;
+  const result = await run(store, { '/s/rollout-empty.jsonl': { size: 0, mtimeMs: 1, entries: [] } });
+  assert.equal(result.complete, true);
+  assert.equal(Object.keys(store.scanned).length, 1);
+});
+
+test('a session moved to the archive and compressed counts once', async () => {
+  const store = normalizeStore(null).providers.codex;
+  await run(store, { '/sessions/rollout-c.jsonl': { size: 10, mtimeMs: 1, entries: [entry(100, { sessionId: 'c' })] } });
+  // 第二天窗口起点挪了，文件被移动并压缩：签名变了，会再读一遍，但来源相同，只算一次。
+  await run(store, { '/archived/rollout-c.jsonl.zst': { size: 4, mtimeMs: 9, entries: [entry(100, { sessionId: 'c' })] } }, { cutoffDay: '2026-11-04' });
+  assert.equal(total(store), 100);
+  assert.equal(Object.keys(store.scanned).length, 1);
+});
+
+test('rescan rules: unseen → read; changed after the window moved → read; otherwise skip', () => {
+  assert.equal(historyScanNeeded(undefined, '1:1', CUTOFF_DAY), true);
+  assert.equal(historyScanNeeded({ g: '1:1', c: CUTOFF_DAY }, '1:1', '2026-11-10'), false);
+  assert.equal(historyScanNeeded({ g: '1:1', c: CUTOFF_DAY }, '2:2', CUTOFF_DAY), false);
+  assert.equal(historyScanNeeded({ g: '1:1', c: CUTOFF_DAY }, '2:2', '2026-11-10'), true);
+});
+
+test('files inside the live window are left to the live scan', async () => {
+  const store = normalizeStore(null).providers.codex;
+  await run(store, { '/s/rollout-new.jsonl': { size: 1, mtimeMs: 1, entries: [entry(100)] } }, { inWindow: () => true });
+  assert.equal(total(store), 0);
+  assert.equal(Object.keys(store.scanned).length, 0);
+});

@@ -40,6 +40,7 @@
     quotaRadarTitle: ['额度雷达', 'Quota Radar', 'クォータレーダー'],
     openSource: ['打开来源', 'Open source', 'ソースを開く'],
     openOfficialUsage: ['官方用量页', 'Official usage', '公式の使用量'],
+    openRadarSite: ['打开 Codex Radar（第三方评测）', 'Open Codex Radar (third-party)', 'Codex Radar を開く（第三者評価）'],
 
     // 额度卡
     updatedAt: ['更新 {time}', 'Updated {time}', '更新 {time}'],
@@ -65,6 +66,8 @@
     remainingWord: ['剩余', 'left', '残量'],
     inactiveFooter: ['使用后开始计时', 'Timer starts after first use', '使用開始後にカウント'],
     noResetFooter: ['重置时间暂未提供', 'Reset time not provided', 'リセット時刻は未提供'],
+    staleFooter: ['这次没读到 · 显示 {time} 的数', 'Not read this time · showing {time}', '今回は取得できず · {time} の値'],
+    staleFooterNoTime: ['这次没读到 · 显示上次的数', 'Not read this time · showing last value', '今回は取得できず · 前回の値'],
     notStarted: ['未开始', 'Not started', '未開始'],
     noneShort: ['暂无', '—', 'なし'],
     unlimitedBadge: ['无限制', 'Unlimited', '無制限'],
@@ -96,6 +99,8 @@
     heatmapLess: ['少', 'Less', '少'],
     heatmapMore: ['多', 'More', '多'],
     heatmapAria: ['每日用量热力图', 'Daily usage heatmap', '日次使用量ヒートマップ'],
+    heatmapRankNote: ['按本期用量排名', 'Ranked in period', '期間内の順位'],
+    heatmapRankTip: ['颜色深浅按这段时间里有用量的天排名分五档，用量最多的那天最深，并列的同一档；灰色是没用量的天', 'Shades rank the active days in this period into five steps; the busiest day is darkest and ties share a step. Grey means no usage.', '色の濃さはこの期間の利用日を順位で5段階に分けたもの。最も多い日が最も濃く、同じ量は同じ段階。灰色は利用なし'],
     tokenRangeAria: ['Token 活动时间范围', 'Token activity range', 'トークン活動の期間'],
     tokenRangeWeek: ['7 天', '7d', '7日'],
     tokenRangeMonth: ['30 天', '30d', '30日'],
@@ -182,6 +187,9 @@
     iqColumnGradedSamples: ['题次', 'Graded', '採点数'],
     sourceDetails: ['筛选与数据说明', 'Filters & data notes', '絞り込みとデータについて'],
     activityDetails: ['统计详情', 'Activity details', '利用の詳細'],
+    detailsShort: ['明细', 'Details', '内訳'],
+    sourceCodexUsage: ['来源 · Codex 官方用量', 'Source · Codex usage', '提供元 · Codex 公式'],
+    settingsSaveFailed: ['保存失败 · 点此重试', 'Not saved · click to retry', '保存できませんでした · クリックで再試行'],
     quotaDetails: ['使用明细', 'Usage details', '使用内訳'],
     metricCoverage: ['测评覆盖', 'Coverage', '測定範囲'],
     radarAttention: ['数据需留意 · 展开数据说明查看', 'Data needs attention · expand data notes', 'データに注意・詳細をご確認ください'],
@@ -300,7 +308,8 @@
     trayTipLimit: ['，已触及限额', ' — limit reached', '、上限到達'],
     trayFive: ['5h：{p}', '5h {p}', '5h：{p}'],
     trayWeek: ['周：{p}', 'W {p}', '週：{p}'],
-    settingsTitle: ['AI Usage Signal Bar 设置', 'AI Usage Signal Bar Settings', 'AI Usage Signal Bar 設定'],
+    // 软件名取自应用元数据（package.json 的 productName），这里只是格式。
+    settingsTitle: ['{name} 设置', '{name} Settings', '{name} 設定'],
 
     // 错误（主进程）
     errCodexAuthMissing: [
@@ -464,18 +473,18 @@
 
     // 设置窗口
     title: ['设置', 'Settings', '設定'],
-    subtitle: ['AI Usage Signal Bar', 'AI Usage Signal Bar', 'AI Usage Signal Bar'],
+    subtitle: ['{name}', '{name}', '{name}'],
     language: ['语言', 'Language', '言語'],
     languageHint: ['应用全局显示语言（面板 / 菜单栏 / 设置）', 'Display language for the whole app (panel / menu bar / settings)', 'アプリ全体の表示言語（パネル / メニューバー / 設定）'],
     openAtLogin: ['开机自启动', 'Open at login', 'ログイン時に起動'],
-    openAtLoginHint: ['登录后自动启动菜单栏工具', 'Start the menu bar app after login', 'ログイン後にメニューバーツールを起動'],
+    openAtLoginHint: ['登录后自动启动 {name}', 'Start {name} after login', 'ログイン後に {name} を起動'],
     autoHide: ['跟随菜单栏收起', 'Follow menu bar', 'メニューバーに追従'],
     autoHideHint: ['菜单栏隐藏时自动收起面板', 'Hide the panel when the menu bar hides', 'メニューバー非表示時にパネルを閉じる'],
     autoSwitchProvider: ['跟随前台应用', 'Follow frontmost app', '最前面のアプリに追従'],
     autoSwitchProviderHint: [
-      '打开 Codex / Claude Code 时自动切换，仍可手动选择',
-      'Switch for Codex / Claude Code; manual selection stays available',
-      'Codex / Claude Code に自動切替。手動選択も利用可能'
+      'Codex、Claude 或 Antigravity 在前台时切到 GPT、Claude 或 Google，仍可手动选择',
+      'Switch to GPT, Claude or Google when Codex, Claude or Antigravity is in front; manual selection stays available',
+      'Codex・Claude・Antigravity が前面に来たら GPT・Claude・Google に切替。手動選択も利用可能'
     ],
     notifications: ['额度提醒通知', 'Quota notifications', 'クォータ通知'],
     notificationsHint: ['低于阈值时提醒，用尽后在恢复时再通知', 'Alert below the thresholds, and again when an exhausted window comes back', 'しきい値を下回ると通知、使い切った枠の回復時にも通知'],
@@ -483,15 +492,15 @@
     hotkeyHint: ['在任何应用中按 ⌥⌘U 呼出/收起面板', 'Press ⌥⌘U anywhere to toggle the panel', 'どのアプリからでも ⌥⌘U でパネルを開閉'],
     refreshData: ['刷新数据', 'Refresh data', 'データを更新'],
     refreshDataHint: ['立即更新用量和雷达', 'Update usage and radar now', '使用量とレーダーを今すぐ更新'],
-    openRadar: ['打开当前雷达', 'Open current radar', '現在のレーダーを開く'],
-    openRadarHint: ['在浏览器查看当前数据源页面', 'View the active source page in browser', '現在のデータソースをブラウザで表示'],
+    openRadar: ['打开 GPT 雷达', 'Open GPT radar', 'GPT レーダーを開く'],
+    openRadarHint: ['在浏览器打开 Codex Radar（第三方评测）', 'Open Codex Radar (third-party benchmarks) in your browser', 'Codex Radar（第三者の評価）をブラウザで開く'],
     showApp: ['显示应用位置', 'Show app location', 'アプリの場所を表示'],
     showAppHint: ['在访达中定位这个 App', 'Reveal this app in Finder', 'Finder でこの App を表示'],
     quitApp: ['退出程序', 'Quit app', '終了'],
-    quitAppHint: ['关闭菜单栏工具', 'Close the menu bar tool', 'メニューバーツールを閉じる'],
-    providerSection: ['模型显示', 'Visible providers', '表示するプロバイダ'],
+    quitAppHint: ['退出 {name}', 'Quit {name}', '{name} を終了'],
+    providerSection: ['平台显示', 'Platforms', '表示するプラットフォーム'],
     claudeHint: ['在面板、菜单栏和 Touch Bar 中显示 Claude', 'Show Claude in the panel, menu bar, and Touch Bar', 'パネル、メニューバー、Touch Bar に Claude を表示'],
-    antigravityHint: ['显示 Google Antigravity 的额度和本机 Token 记录（额度要 Antigravity 开着才能读到）', 'Show Google Antigravity quota and local token records (quota needs Antigravity open)', 'Google Antigravity の使用枠とローカルのトークン記録を表示（使用枠は起動中のみ）'],
+    antigravityHint: ['显示 Google（Antigravity）的额度和本机 Token 记录；Antigravity 关着时在后台读取', 'Show Google (Antigravity) quota and local token records; read in the background when Antigravity is closed', 'Google（Antigravity）の使用枠とローカルのトークン記録を表示。Antigravity を閉じていてもバックグラウンドで取得'],
     kimiHint: ['显示 Kimi Coding Plan 额度（api.kimi.com）', 'Show Kimi Coding Plan quota (api.kimi.com)', 'Kimi Coding Plan のクォータを表示'],
     glmHint: ['显示智谱 GLM Coding Plan 额度（bigmodel.cn / z.ai）', 'Show GLM Coding Plan quota (bigmodel.cn / z.ai)', 'GLM Coding Plan のクォータを表示'],
     qwenHint: ['官方暂无额度查询接口，开启后仅显示说明', 'No public quota API; shows a notice only', '公開クォータ API 非対応。案内のみ表示'],
@@ -562,12 +571,12 @@
     notifyCredentialTitle: ['{name} 登录已失效', '{name} sign-in expired', '{name} のログインが切れました'],
     notifyCredentialBodyClaude: [
       '额度读不到了。在终端运行 {command} 重新登录后会自动恢复。',
-      "Usage can't be read. Run {command} in Terminal to sign in again; the meter recovers on its own.",
+      "Usage can't be read. Run {command} in Terminal to sign in again; Glaudex recovers on its own.",
       '使用量を取得できません。ターミナルで {command} を実行して再ログインすると自動で復帰します。'
     ],
     notifyCredentialBodyCodex: [
       '额度读不到了。打开 Codex 重新登录后会自动恢复。',
-      "Usage can't be read. Sign in to Codex again and the meter recovers on its own.",
+      "Usage can't be read. Sign in to Codex again and Glaudex recovers on its own.",
       '使用量を取得できません。Codex に再ログインすると自動で復帰します。'
     ],
     durationMinutes: ['{n} 分钟', '{n} min', '{n} 分'],

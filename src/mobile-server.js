@@ -88,6 +88,8 @@ function sanitizeWindow(windowValue) {
     usedPercent: safeNumber(windowValue.usedPercent),
     resetAt: safeNumber(windowValue.resetAt),
     inactive: Boolean(windowValue.inactive),
+    // 3.0.2：这次没读出来、沿用上次值的窗口，和那次值的时间。
+    ...(windowValue.stale ? { stale: true, asOf: safeNumber(windowValue.asOf) } : {}),
     // Antigravity（2.1.0）：卡片标题后的分组名、显示名、并进哪张卡。
     group: windowValue.group ? String(windowValue.group).slice(0, 24) : null,
     label: windowValue.label ? String(windowValue.label).slice(0, 24) : null,
@@ -127,18 +129,37 @@ function sanitizeUsageSlice(slice) {
               expiresAt: safeTimestamp(credit?.expiresAt)
             }))
           : []
-      } : null
+      } : null,
+      surfaceBreakdown: sanitizeSurfaceBreakdown(data.surfaceBreakdown)
     } : null
   };
 }
 
+// Claude 本周按入口拆分（3.0.2）：只带入口名和两个百分比。
+function sanitizeSurfaceBreakdown(value) {
+  const rows = Array.isArray(value?.rows) ? value.rows.slice(0, 8).map((row) => {
+    const share = safeNumber(row?.sharePercent);
+    const ofLimit = safeNumber(row?.limitPercent);
+    const key = String(row?.key || '').slice(0, 40);
+    if (!key || (share === null && ofLimit === null)) return null;
+    return {
+      key,
+      label: String(row?.label || key).slice(0, 40),
+      sharePercent: share === null ? null : Math.min(100, Math.max(0, share)),
+      limitPercent: ofLimit === null ? null : Math.min(100, Math.max(0, ofLimit))
+    };
+  }).filter(Boolean) : [];
+  if (!rows.length) return null;
+  return { asOf: safeTimestamp(value.asOf), windowStart: safeTimestamp(value.windowStart), rows };
+}
+
 // 手机页的 1 年视图要更早的日汇总（2.0.0）：主进程最多给近一年里 30 天以前的部分（约 336 天）。
-// 只带画柱子和明细要用的字段，每天的模型最多 6 个，免得快照太大（云端上传上限 1 MB）。
+// 只带画柱子和明细要用的字段，保留所有已知型号，较大的云快照在加密前压缩。
 const HISTORY_PAYLOAD_DAYS = 340;
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 
-function sanitizeDayModels(models, limit) {
-  return Array.isArray(models) ? models.slice(0, limit).map((model) => ({
+function sanitizeDayModels(models) {
+  return Array.isArray(models) ? models.map((model) => ({
     model: String(model?.model || ''),
     value: safeNumber(model?.value ?? model?.tokens ?? model?.weighted) || 0
   })).filter((model) => model.model) : [];
@@ -153,6 +174,17 @@ function sanitizeUnpriced(target, day) {
   return target;
 }
 
+// 3.0.2：存档天的估算标记。费用范围的上限、token 可能偏少，只在有的时候带。
+function sanitizeEstimates(day) {
+  const out = {};
+  if (day?.costEstimated) {
+    out.costEstimated = true;
+    out.costUsdHigh = safeNumber(day.costUsdHigh) || 0;
+  }
+  if (day?.estimated) out.estimated = true;
+  return out;
+}
+
 function sanitizeActivityDay(day) {
   return sanitizeUnpriced({
     day: String(day.day || ''),
@@ -164,7 +196,8 @@ function sanitizeActivityDay(day) {
     cachedInputTokens: safeNumber(day.cachedInputTokens),
     threads: safeNumber(day.threads) || 0,
     costUsd: safeNumber(day.costUsd) || 0,
-    models: sanitizeDayModels(day.models, 24),
+    ...sanitizeEstimates(day),
+    models: sanitizeDayModels(day.models),
     ...sanitizeHours(day.hours)
   }, day);
 }
@@ -240,7 +273,8 @@ function sanitizeHistoryDay(day) {
     inputTokens: safeNumber(day.inputTokens),
     cachedInputTokens: safeNumber(day.cachedInputTokens),
     costUsd: safeNumber(day.costUsd) || 0,
-    models: sanitizeDayModels(day.models, 6)
+    ...sanitizeEstimates(day),
+    models: sanitizeDayModels(day.models)
   }, day);
 }
 
@@ -559,6 +593,39 @@ function createMobilePayload(state) {
   };
 }
 
+// 修复手册第 09 项：快照里每天的型号全部保留（3.0.1 近期每天只留 24 个、历史只留 6 个，差额在图上变成「未知型号」）。
+// 云端一份快照上限 1 MiB（加密、编码后）。一般远远用不到；真放不下时才把每天排名靠后的型号并成一条
+// 「其他型号（已折叠）」，型号名用下面这个保留字，和日志里真正没记型号的用量（不带型号、显示为未知）分开。
+const FOLDED_MODELS_KEY = 'glaudex:folded-models';
+
+function foldDayModels(day, keep) {
+  if (!Array.isArray(day?.models) || day.models.length <= keep) return false;
+  const sorted = [...day.models].sort((left, right) => (Number(right.value) || 0) - (Number(left.value) || 0));
+  const head = sorted.slice(0, keep);
+  const rest = sorted.slice(keep);
+  head.push({
+    model: FOLDED_MODELS_KEY,
+    value: rest.reduce((sum, item) => sum + (Number(item.value) || 0), 0),
+    folded: rest.length
+  });
+  day.models = head;
+  return true;
+}
+
+// 返回折叠后的新快照（不改原来的）；keep 是每天保留的型号数。
+function foldPayloadModels(payload, keep = 6) {
+  const copy = JSON.parse(JSON.stringify(payload));
+  let folded = false;
+  for (const provider of Object.values(copy?.providers || {})) {
+    const data = provider?.activity?.data;
+    if (!data) continue;
+    for (const day of data.history?.days || []) if (foldDayModels(day, keep)) folded = true;
+    for (const day of data.days || []) if (foldDayModels(day, keep)) folded = true;
+  }
+  if (folded) copy.foldedModels = true;
+  return copy;
+}
+
 function tokenMatches(actual, expected) {
   if (!actual || !expected) return false;
   const actualBuffer = Buffer.from(String(actual));
@@ -835,6 +902,8 @@ function mobilePayloadSignature(payload) {
 }
 
 module.exports = {
+  FOLDED_MODELS_KEY,
+  foldPayloadModels,
   createAccessToken,
   createMobileManifest,
   createMobilePayload,

@@ -15,7 +15,7 @@
         <header class="settings-head">
           <div>
             <h1 data-i18n="title">设置</h1>
-            <p id="appMeta">AI Usage Signal Bar</p>
+            <p id="appMeta">Glaudex</p>
           </div>
           <span id="saveState" class="save-state">已同步</span>
         </header>
@@ -48,7 +48,7 @@
           <label class="setting-row switch-row" for="openAtLogin">
             <span>
               <strong data-i18n="openAtLogin">开机自启动</strong>
-              <small data-i18n="openAtLoginHint">登录后自动启动菜单栏工具</small>
+              <small data-i18n="openAtLoginHint">登录后自动启动 Glaudex</small>
             </span>
             <input id="openAtLogin" type="checkbox" />
             <span class="switch"></span>
@@ -66,7 +66,7 @@
           <label class="setting-row switch-row" for="autoSwitchProvider">
             <span>
               <strong data-i18n="autoSwitchProvider">跟随前台应用</strong>
-              <small data-i18n="autoSwitchProviderHint">打开 Codex / Claude Code 时自动切换，仍可手动选择</small>
+              <small data-i18n="autoSwitchProviderHint">Codex、Claude 或 Antigravity 在前台时切到 GPT、Claude 或 Google，仍可手动选择</small>
             </span>
             <input id="autoSwitchProvider" type="checkbox" />
             <span class="switch"></span>
@@ -147,7 +147,7 @@
         </section>
 
         <section class="settings-section">
-          <p class="section-label" data-i18n="providerSection">模型显示</p>
+          <p class="section-label" data-i18n="providerSection">平台显示</p>
 
           <label class="setting-row switch-row" for="claudeEnabled">
             <span>
@@ -161,7 +161,7 @@
           <label class="setting-row switch-row" for="antigravityEnabled">
             <span>
               <strong>Google</strong>
-              <small data-i18n="antigravityHint">显示 Google Antigravity 额度和本机 Token 记录（额度要 Antigravity 开着才能读到）</small>
+              <small data-i18n="antigravityHint">显示 Google（Antigravity）的额度和本机 Token 记录；Antigravity 关着时在后台读取</small>
             </span>
             <input id="antigravityEnabled" type="checkbox" />
             <span class="switch"></span>
@@ -360,8 +360,8 @@
 
           <button class="action-row" id="openRadar" type="button">
             <span>
-              <strong data-i18n="openRadar">打开当前雷达</strong>
-              <small data-i18n="openRadarHint">在浏览器查看当前数据源页面</small>
+              <strong data-i18n="openRadar">打开 GPT 雷达</strong>
+              <small data-i18n="openRadarHint">在浏览器打开 Codex Radar（第三方评测）</small>
             </span>
           </button>
 
@@ -382,7 +382,7 @@
           <button class="action-row danger" id="quitApp" type="button">
             <span>
               <strong data-i18n="quitApp">退出程序</strong>
-              <small data-i18n="quitAppHint">关闭菜单栏工具</small>
+              <small data-i18n="quitAppHint">退出 Glaudex</small>
             </span>
           </button>
         </section>

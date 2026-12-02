@@ -3,26 +3,39 @@ const fs = require('fs/promises');
 const os = require('os');
 const path = require('path');
 
+const { exitUsage, freshOutputDir, parseArgs, QaUsageError, resolveOutputFile, writePng } = require('./qa-output');
+
+// 参数按位置给；截图路径也可以用 --output <file.png> 给（这时第 4 个位置参数留空或用 '' 占位）。
+// 没给截图路径时写进新建的临时目录。输出在开窗口之前核对（见 qa-output.js）：只能是 .png，不能落进源码目录，不覆盖已有的非 PNG 文件。
+const USAGE = 'usage: npm run qa:render -- <state.json> [provider] [usage|reset|radar] [output.png] [opening|switch] [intelligence|quota] [--output <file.png>]';
+let statePath;
+let provider;
+let tab;
+let outputPath;
+let motion;
+let radarView;
+try {
+  const { options, positional } = parseArgs(__filename, { values: ['output'] });
+  if (positional.length > 6) throw new QaUsageError(`too many arguments: ${positional.slice(6).join(' ')}`);
+  [statePath, provider, tab, , motion, radarView] = positional;
+  provider = provider || 'codex';
+  tab = tab || 'usage';
+  motion = motion || '';
+  radarView = radarView || 'intelligence';
+  if (!statePath) throw new QaUsageError('missing state.json');
+  if (options.output && positional[3]) throw new QaUsageError(`output given twice: ${positional[3]} and --output ${options.output}`);
+  const requested = options.output || positional[3];
+  outputPath = resolveOutputFile(requested || path.join(freshOutputDir('glaudex-render'), 'render.png'));
+} catch (error) {
+  exitUsage(error, USAGE);
+}
+
 // 每次截图用一个全新的临时数据目录：卡片切换状态等存在 localStorage 里，不能带到下一次截图。
 const qaUserData = require('fs').mkdtempSync(path.join(os.tmpdir(), 'cmm-qa-render-'));
 app.setPath('userData', qaUserData);
 app.on('quit', () => {
   require('fs').rmSync(qaUserData, { recursive: true, force: true });
 });
-
-const [
-  statePath,
-  provider = 'codex',
-  tab = 'usage',
-  outputPath = '/tmp/glaudex-qa.png',
-  motion = '',
-  radarView = 'intelligence'
-] = process.argv.slice(2);
-
-if (!statePath) {
-  console.error('usage: npm run qa:render -- <state.json> [provider] [usage|reset|radar] [output.png] [opening|switch] [intelligence|quota]');
-  process.exit(2);
-}
 
 app.whenReady().then(async () => {
   // CMM_QA_APPEARANCE=dark|light：按指定外观截图（默认浅色，和应用默认一致）。
@@ -199,14 +212,14 @@ app.whenReady().then(async () => {
       hasChart: Boolean(document.querySelector('.trend-card svg')),
       hasEmptyState: Boolean(document.querySelector('.trend-card-empty .trend-empty-state'))
     }))()`);
-    if ((!trend.hasChart && !trend.hasEmptyState) || trend.title !== '额度曲线') {
+    if ((!trend.hasChart && !trend.hasEmptyState) || !['额度曲线', 'Quota curve', 'クォータ推移'].includes(trend.title)) {
       throw new Error(`quota curve missing: ${JSON.stringify(trend)}`);
     }
     // 图例：5 小时（GPT 暂无限额时是「∞」占位）、周额度、专项周限额（若有）、匀速参考线（有曲线时）。
     if (trend.legend.length < 2) {
       throw new Error(`quota curve axes/legend incomplete: ${JSON.stringify(trend)}`);
     }
-    if (trend.hasChart && (trend.xLabels.length !== 3 || trend.yLabels.join(',') !== '100,50,0' || trend.yTitle !== '已用 %')) {
+    if (trend.hasChart && (trend.xLabels.length !== 3 || trend.yLabels.join(',') !== '100,50,0' || !['已用 %', 'Used %', '使用率 %'].includes(trend.yTitle))) {
       throw new Error(`quota curve axes incomplete: ${JSON.stringify(trend)}`);
     }
     if (targetProvider === 'codex' && !trend.legend[0]?.includes('∞')) {
@@ -288,7 +301,8 @@ app.whenReady().then(async () => {
     console.log(`QA_EVAL ${JSON.stringify(value)}`);
   }
   const image = await window.webContents.capturePage();
-  await fs.writeFile(path.resolve(outputPath), image.toPNG());
+  writePng(outputPath, image);
+  console.log(`render screenshot: ${outputPath}`);
   if (pageErrors.length) throw new Error(`page errors: ${pageErrors.join(' | ')}`);
   if (motion) {
     await new Promise((resolve) => setTimeout(resolve, 1900));

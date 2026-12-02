@@ -235,18 +235,21 @@
 
   // 30 天格子的深浅（3.0.0 起）：按这段时间里有用量的天排名分五档，每档大约五分之一，
   // 用量最多的那天一定是最深一档。以前按「占最高那天的比例」分档，一两天特别忙时其余大多挤在最浅一档，看不出差别。
-  // 用量一样的天档位一样。values 里 0 或无效值是没用量的天，返回 0。
+  // 用量一样的天档位一样，取并列里排在最后的那一位（3.0.2）：最多的那天一定是第 5 档，
+  // 几天并列最多时都是第 5 档，全部相等时也都是第 5 档。以前按「严格小于它的天数」排位，[10,20,20] 会得 [1,3,3]。
+  // values 里 0 或无效值是没用量的天，返回 0（零用量单独一种颜色）。
   function heatLevels(values) {
     const numbers = (values || []).map((value) => Math.max(0, Number(value) || 0));
     const active = numbers.filter((value) => value > 0).sort((left, right) => left - right);
     if (!active.length) return numbers.map(() => 0);
+    const top = active.at(-1);
     const span = Math.max(1, active.length - 1);
     return numbers.map((value) => {
       if (!(value > 0)) return 0;
-      if (active.length === 1) return 5;
-      let below = 0;
-      while (below < active.length && active[below] < value) below += 1;
-      return 1 + Math.min(4, Math.floor((below / span) * 5));
+      if (value >= top) return 5;
+      let atOrBelow = 0;
+      while (atOrBelow < active.length && active[atOrBelow] <= value) atOrBelow += 1;
+      return 1 + Math.min(4, Math.floor(((atOrBelow - 1) / span) * 5));
     });
   }
 

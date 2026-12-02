@@ -571,7 +571,18 @@ function main() {
       limitReached: false,
       primaryWindow: { usedPercent: 18, remainingPercent: 82, resetAt: claudeFiveResetAt, inactive: false },
       secondaryWindow: { usedPercent: 56, remainingPercent: 44, resetAt: claudeWeekResetAt, inactive: false },
-      extraWindows: [{ name: 'Fable', usedPercent: 13, remainingPercent: 87, resetAt: claudeWeekResetAt, inactive: false }]
+      extraWindows: [{ name: 'Fable', usedPercent: 13, remainingPercent: 87, resetAt: claudeWeekResetAt, inactive: false }],
+      // 本周按入口拆分（3.0.2）：官方接口的 seven_day_breakdown，云端 Cowork 只能从这里看到。
+      surfaceBreakdown: {
+        asOf: now,
+        windowStart: claudeWeekResetAt - 7 * DAY_MS,
+        rows: [
+          { key: 'claude_code', label: 'Claude Code', sharePercent: 71, limitPercent: 40 },
+          { key: 'chat', label: 'Chats', sharePercent: 4, limitPercent: 2 },
+          { key: 'cowork', label: 'Cowork', sharePercent: 25, limitPercent: 14 },
+          { key: 'other', label: 'Other', sharePercent: 0, limitPercent: 0 }
+        ]
+      }
     }),
     claudeRadar: base.claudeRadar,
     claudeActivity: activitySlice('claude', {

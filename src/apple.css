@@ -329,31 +329,32 @@ body.apple-theme.light-theme .quota-activity { margin-top: 0; border-top: 0; }
 /* 1.1.1：两张卡不再各有一个小箭头，改由标题行右侧的一个按钮一起展开、一起收起 */
 body.apple-theme .quota-activity > summary { display: none; }
 body.apple-theme .usage-head > #usageUpdated { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 3.0.2（修复手册第 13 项）：常显「明细」二字加箭头，不再悬停才出现；位置固定在标题行右端。
+   比标题字高，用上下负边距让它不撑高标题行，展开、收起都不挤动卡片。 */
 body.apple-theme .quota-details-toggle {
   appearance: none;
-  display: grid;
+  display: inline-flex;
   flex: none;
-  place-items: center;
+  align-items: center;
   align-self: center;
-  width: 22px;
+  gap: 4px;
   height: 22px;
-  /* 比标题字高，用负边距让它不撑高标题行 */
-  margin: -5px -3px -5px -4px;
-  padding: 0;
+  margin: -5px -5px -5px 2px;
+  padding: 0 7px 0 8px;
   border: 0;
-  border-radius: 50%;
+  border-radius: 11px;
   background: transparent;
   color: var(--a-label-2);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
   cursor: default;
-  transition: background 120ms ease, opacity 160ms ease;
+  transition: background 120ms ease;
 }
 body.apple-theme .quota-details-toggle[hidden] { display: none; }
-/* 2.0.0：平时不显示，指针移到额度区（标题行和卡片）上才出现；用键盘移到它上面时也显示。只是看不见，位置照占，标题行不跳 */
-@media (hover: hover) {
-  body.apple-theme .quota-details-toggle { opacity: 0; }
-  body.apple-theme .section:hover > .usage-head > .quota-details-toggle,
-  body.apple-theme .quota-details-toggle:focus-visible { opacity: 1; }
-}
+body.apple-theme .quota-details-toggle:focus-visible { outline: 2px solid var(--accent, #0a84ff); outline-offset: 1px; }
+#openRadar:disabled { color: var(--a-label-2); opacity: 1; cursor: default; }
 body.apple-theme .quota-details-toggle::after {
   width: 6px;
   height: 6px;
@@ -419,6 +420,9 @@ body.apple-theme .attribution-row {
   font-variant-numeric: tabular-nums;
 }
 body.apple-theme .attribution-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--a-label); }
+/* 各入口用量（3.0.2）：最后一列是「占本周 71%」，比费用宽，单独放宽、不换行 */
+body.apple-theme .surface-row { grid-template-columns: minmax(0, 1fr) 96px 40px 80px; }
+body.apple-theme .surface-row > small { white-space: nowrap; }
 body.apple-theme .attribution-bar { height: 5px; overflow: hidden; border-radius: 999px; background: var(--a-fill); }
 /* 额度去向说的是一周额度，条用一周卡的蓝色 */
 body.apple-theme .attribution-bar > i { display: block; height: 100%; border-radius: 999px; background: var(--a-blue); }
@@ -1551,3 +1555,6 @@ body.apple-theme .token-range-stage.range-enter .token-recap { animation: token-
   body.apple-theme .token-range-stage.range-enter > .token-heatmap-wrap { animation: none; }
   body.apple-theme .token-range::before { transition: none; }
 }
+
+/* 3.0.2：雷达页「筛选与数据说明」底部的第三方雷达站链接 */
+body.apple-theme .radar-site-link { display: inline-block; margin-top: 6px; padding: 0; font-size: 11px; }

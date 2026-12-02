@@ -66,6 +66,7 @@ const els = {
   quotaRows: document.getElementById('quotaRows'),
   resetCards: document.getElementById('resetCards'),
   openRadar: document.getElementById('openRadar'),
+  openRadarSite: document.getElementById('openRadarSite'),
   chartTooltip: document.getElementById('chartTooltip'),
   tabs: [...document.querySelectorAll('.tab-button')],
   panels: [...document.querySelectorAll('.tab-panel')]
@@ -276,15 +277,14 @@ els.refresh.addEventListener('click', async () => {
   }
 });
 
-els.openRadar.addEventListener('click', () => {
-  const provider = currentState?.provider || 'codex';
-  // Claude 的重置时间来自官方用量接口，对应的「来源」是官方用量页，不是雷达站。
-  if (provider === 'claude') {
-    window.codexMeter.openExternal('https://claude.ai/settings/usage');
-    return;
-  }
+// 雷达页底部「筛选与数据说明」里的第三方雷达站链接。
+els.openRadarSite?.addEventListener('click', () => {
   const url = (currentState ? activeSlices(currentState).radar?.data?.sourceUrl : null) || 'https://codexradar.com/';
   window.codexMeter.openExternal(url);
+});
+
+els.openRadar.addEventListener('click', () => {
+  if (currentProviderKey() === 'claude') window.codexMeter.openExternal('https://claude.ai/settings/usage');
 });
 
 // 30 天热力图的格子和 7 天直方图的柱子都是「某一天」：悬停出提示、点击选中这一天。
@@ -338,13 +338,39 @@ els.tokenActivity.addEventListener('click', (event) => {
   selectTokenDay(cell);
 });
 
+// 30 天格子只占一个 Tab 停靠点（修复手册第 11 项）：方向键按实际的行列移动焦点，Enter / 空格选中，
+// Home / End 到第一天 / 最后一天。重画后焦点回到原来那一天，见 renderTokenActivity 末尾。
 els.tokenActivity.addEventListener('keydown', (event) => {
+  const cells = [...els.tokenActivity.querySelectorAll('.token-heatmap-cell:not(.future)')];
+  const index = cells.indexOf(event.target.closest('.token-heatmap-cell'));
+  if (index >= 0 && ['ArrowRight', 'ArrowLeft', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) {
+    event.preventDefault();
+    const columns = Number(els.tokenActivity.querySelector('.token-heatmap')?.style.getPropertyValue('--token-cols')) || 10;
+    const target = {
+      ArrowRight: index + 1,
+      ArrowLeft: index - 1,
+      ArrowUp: index - columns,
+      ArrowDown: index + columns,
+      Home: 0,
+      End: cells.length - 1
+    }[event.key];
+    // 上下越界（第一行再往上、下面一格还是未来的日子）时原地不动。
+    if (target < 0 || target >= cells.length) return;
+    moveTokenDayFocus(cells[target]);
+    return;
+  }
   if (event.key !== 'Enter' && event.key !== ' ') return;
   const cell = event.target.closest(TOKEN_DAY_SELECTOR);
   if (!cell || !els.tokenActivity.contains(cell)) return;
   event.preventDefault();
   selectTokenDay(cell);
 });
+
+function moveTokenDayFocus(cell) {
+  if (!cell) return;
+  for (const node of els.tokenActivity.querySelectorAll('.token-heatmap-cell')) node.tabIndex = node === cell ? 0 : -1;
+  cell.focus({ preventScroll: true });
+}
 
 function selectTokenDay(cell) {
   if (cell?.dataset.bucket) {
@@ -1301,7 +1327,8 @@ function syncResetSourceButton(provider) {
   const none = provider === 'antigravity';
   els.openRadar.style.visibility = none ? 'hidden' : '';
   els.openRadar.toggleAttribute('inert', none);
-  els.openRadar.textContent = T(provider === 'claude' ? 'openOfficialUsage' : 'openSource');
+  els.openRadar.disabled = provider !== 'claude';
+  els.openRadar.textContent = T(provider === 'codex' ? 'sourceCodexUsage' : 'openOfficialUsage');
 }
 
 // 额度来自官方客户端的平台：标题后注明「官方」，悬停说明来源。
@@ -1507,8 +1534,10 @@ function renderMeters(usageState, provider, activityState) {
   const attribution = isExtra
     ? ''
     : CARDS.attributionHtml(CARDS.attributionModel(attributionWindow, attributionActivity), { lang });
+  // Claude 本周按入口拆分（3.0.2）：在云端跑的 Cowork 不在本机日志里，只能看官方这份。
+  const surfaces = isExtra ? '' : CARDS.surfaceBreakdownHtml(usage.surfaceBreakdown, { lang });
   const markup = cards.length || slimRows.length
-    ? `${cards.join('')}${slimRows.length ? `<div class="quota-slim-rows">${slimRows.join('')}</div>` : ''}${attribution}`
+    ? `${cards.join('')}${slimRows.length ? `<div class="quota-slim-rows">${slimRows.join('')}</div>` : ''}${attribution}${surfaces}`
     : emptyBlock(T('windowUnavailable'));
   if (updateHtml(els.meters, markup)) animateQuotaNumbers();
 }
@@ -1588,11 +1617,13 @@ function quotaCardTemplate(windowValue, label, {
   const critical = !inactive && remaining <= 10;
   const resolvedPaceKey = paceKey || paceKeyForWindow(activityWindowKey, windowValue);
   const pace = inactive ? null : windowPace(windowValue, resolvedPaceKey, provider);
-  const footer = windowValue.resetAt
-    ? formatReset(windowValue.resetAt)
-    : inactive
-      ? T('inactiveFooter')
-      : T('noResetFooter');
+  const footer = windowValue.stale
+    ? staleFooter(windowValue)
+    : windowValue.resetAt
+      ? formatReset(windowValue.resetAt)
+      : inactive
+        ? T('inactiveFooter')
+        : T('noResetFooter');
   const windowClass = quotaWindowClass(activityWindowKey);
   const windowMark = quotaWindowMark(activityWindowKey);
   const windowTitle = T('remainingTitle', { label });
@@ -1695,9 +1726,11 @@ function quotaSlimRowTemplate(windowValue, label) {
     : 0;
   const critical = !windowValue.inactive && remaining <= 10;
   const pace = windowValue.inactive ? null : windowPace(windowValue, paceKeyForWindow(null, windowValue), currentProviderKey());
-  const footer = windowValue.resetAt
-    ? formatReset(windowValue.resetAt)
-    : windowValue.inactive ? T('inactiveFooter') : T('noResetFooter');
+  const footer = windowValue.stale
+    ? staleFooter(windowValue)
+    : windowValue.resetAt
+      ? formatReset(windowValue.resetAt)
+      : windowValue.inactive ? T('inactiveFooter') : T('noResetFooter');
   return `
     <div class="quota-slim-row${critical ? ' critical' : ''}${!critical && pace?.tier === 'serious' ? ' pace-serious' : ''}" style="--quota-percent:${remaining}%;"${pace?.ready ? ` title="${escapeHtml(paceTickTip(pace))}"` : ''}>
       <span class="quota-slim-name">${escapeHtml(T('remainingTitle', { label }))}</span>
@@ -1706,6 +1739,14 @@ function quotaSlimRowTemplate(windowValue, label) {
       <small>${escapeHtml(footer)}</small>
     </div>
   `;
+}
+
+// 这次没读出来、沿用上次值的窗口：底部写明是几点的数（3.0.2，修复手册第 06 项）。
+function staleFooter(windowValue) {
+  const asOf = Number(windowValue?.asOf);
+  if (!Number.isFinite(asOf) || asOf <= 0) return T('staleFooterNoTime');
+  const date = new Date(asOf);
+  return T('staleFooter', { time: `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}` });
 }
 
 function quotaWindowClass(windowKey) {
@@ -1760,6 +1801,7 @@ function syncQuotaDetailsToggle() {
   button.setAttribute('aria-expanded', String(open));
   const label = T('quotaDetails');
   if (button.title !== label) {
+    button.textContent = T('detailsShort');
     button.title = label;
     button.setAttribute('aria-label', label);
   }
@@ -2150,12 +2192,14 @@ function renderTokenActivity(tokenState) {
         <div
           class="token-heatmap compact"
           style="--token-cols:${heatmap.columnCount}; --token-rows:${heatmap.rowCount}; --token-gap:${heatmap.gap}px;"
-          aria-label="${escapeHtml(T('heatmapAria'))}"
+          role="group"
+          aria-label="${escapeHtml(`${T('heatmapAria')} · ${T('heatmapRankNote')}`)}"
         >
           ${heatmap.days.map((day) => `
             <span
               class="token-heatmap-cell${day.future ? ' future' : ''}${day.day === (selectedDay || today).day ? ' selected' : ''}"
-              tabindex="0"
+              tabindex="${day.day === (selectedDay || today).day && !day.future ? 0 : -1}"
+              aria-pressed="${day.day === (selectedDay || today).day}"
               role="button"
               data-level="${day.level}"
               data-day="${escapeHtml(day.day)}"
@@ -2168,7 +2212,7 @@ function renderTokenActivity(tokenState) {
               aria-label="${escapeHtml(`${day.day}${T('colonSep')}${T('usedAmount', { v: formatTokenCount(day.tokens) })}`)}"
               title="${escapeHtml(`${day.day}${T('colonSep')}${T('usedAmount', { v: formatTokenCount(day.tokens) })}`)}"
             >
-              <span class="token-day-number">${escapeHtml(day.dayNumber)}</span>
+              <span class="token-day-number">${escapeHtml(day.day.endsWith('-01') ? formatMonthDay(day.day) : day.dayNumber)}</span>
             </span>
           `).join('')}
         </div>
@@ -2177,7 +2221,8 @@ function renderTokenActivity(tokenState) {
             <span style="grid-column:${month.column}">${escapeHtml(month.label)}</span>
           `).join('')}
         </div>
-        <div class="token-heatmap-legend" aria-label="${escapeHtml(T('heatmapAria'))}">
+        <div class="token-heatmap-legend" aria-label="${escapeHtml(T('heatmapAria'))}" title="${escapeHtml(T('heatmapRankTip'))}">
+          <span class="heatmap-rank-note">${escapeHtml(T('heatmapRankNote'))}</span>
           <span>${escapeHtml(T('heatmapLess'))}</span>
           <i class="heatmap-legend-swatch level-1"></i>
           <i class="heatmap-legend-swatch level-3"></i>
@@ -2216,7 +2261,16 @@ function renderTokenActivity(tokenState) {
       </details>
     </section>
   `;
+  const focused = document.activeElement?.closest(TOKEN_DAY_SELECTOR);
+  const dateFocus = focused && els.tokenActivity.contains(focused) ? (focused.dataset.bucket || focused.dataset.day) : null;
   if (updateHtml(els.tokenActivity, markup)) {
+    // 键盘焦点原来在某一天上：重画后放回同一天（格子的 Tab 停靠点也跟过去）。
+    if (dateFocus) {
+      const focusTarget = [...els.tokenActivity.querySelectorAll(TOKEN_DAY_SELECTOR)].find((node) =>
+        !node.closest('[inert]') && (node.dataset.bucket || node.dataset.day) === dateFocus);
+      if (focusTarget?.classList.contains('token-heatmap-cell')) moveTokenDayFocus(focusTarget);
+      else focusTarget?.focus({ preventScroll: true });
+    }
     activeTokenBar = null;
     hideChartTooltip();
   }
@@ -2233,7 +2287,7 @@ function tokenDayDetailHtml(view, today, selectedDay, activity) {
   const costLine = T('costLine', {
     today: formatCostUsd(today.costUsd),
     n: windowDays,
-    total: formatCostUsd(totals.costUsd)
+    total: CARDS.formatCostRange ? CARDS.formatCostRange(totals) : formatCostUsd(totals.costUsd)
   });
   const unpricedLine = totals.unpricedTokens > 0
     ? T('costUnpriced', {
@@ -2253,6 +2307,7 @@ function tokenDayDetailHtml(view, today, selectedDay, activity) {
     ${projectBreakdownHtml(selectedDay)}
     <p class="detail-note">${escapeHtml(costLine)}</p>
     ${unpricedLine ? `<p class="detail-note">${escapeHtml(unpricedLine)}</p>` : ''}
+    ${tokenRange === 'month' ? `<p class="detail-note">${escapeHtml(T('heatmapRankTip'))}</p>` : ''}
     <p class="detail-note">${escapeHtml(T('costHint', { date: formatMonthDay(activity.pricingAsOf || '') }))}</p>
   `;
 }
@@ -2357,7 +2412,7 @@ function createTokenHeatmap(rawDays) {
 
   // 深浅只在窗口内可见的天里排名分五档（3.0.0，和手机同一个函数，见 token-week.js 的 heatLevels），
   // 窗口外的历史峰值不参与；以前按占最高那天的比例分档，一两天特别忙时其余的天几乎一样浅。
-  const levels = TOKEN_WEEK.heatLevels(days.map((day) => (day.future ? 0 : Number(day.value) || 0)));
+  const levels = TOKEN_WEEK.heatLevels(days.map((day) => (day.future ? 0 : Number(day.tokens) || 0)));
   days.forEach((day, index) => {
     day.level = levels[index];
   });
@@ -3458,6 +3513,8 @@ function cellMetaText(day) {
 
 // gpt-6.2-sol → GPT-6.2 Sol、claude-opus-5-5 → Opus 5.5，和雷达页的型号写法一致（规则在 token-week.js）。
 function formatModelName(value) {
+  if (value === 'glaudex:folded-models') return CARDS.text(lang, 'modelsFolded');
+  if (value === 'glaudex:cowork-estimate') return CARDS.text(lang, 'modelCoworkEstimate');
   return TOKEN_WEEK.formatModelName(value);
 }
 

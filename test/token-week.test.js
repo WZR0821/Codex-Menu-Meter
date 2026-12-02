@@ -167,7 +167,11 @@ test('segments stack in usage order and put unattributed tokens on top', () => {
 });
 
 test('heat levels spread active days over five levels by rank', () => {
-  assert.deepEqual(week.heatLevels([0, 5, 10, 10, 20, 40, 80, 0, 1000]), [0, 1, 1, 1, 3, 4, 5, 0, 5]);
+  // 并列的天取并列里排在最后的那一位（3.0.2）：两个 10 都排第 3。
+  assert.deepEqual(week.heatLevels([0, 5, 10, 10, 20, 40, 80, 0, 1000]), [0, 1, 2, 2, 3, 4, 5, 0, 5]);
+  // 修复手册第 12 项：最高值并列时都是第 5 档，全部相等时也都是第 5 档。
+  assert.deepEqual(week.heatLevels([10, 20, 20]), [1, 5, 5]);
+  assert.deepEqual(week.heatLevels([20, 20, 20]), [5, 5, 5]);
   // 只有一天有用量：最深。
   assert.deepEqual(week.heatLevels([0, 3, 0]), [0, 5, 0]);
   // 一两天特别忙时，其余的天不再全挤在最浅一档。

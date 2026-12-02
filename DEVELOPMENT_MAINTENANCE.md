@@ -2,7 +2,7 @@
 
 ## 1. 文档信息
 
-- 当前基线版本：`3.0.1`
+- 当前基线版本：`3.0.2`
 - 应用名称：Glaudex（3.0.0 起；之前叫 Codex Menu Meter，GitHub 仓库从 `WZR0821/Codex-Menu-Meter` 改名为 `WZR0821/Glaudex`）
 - Bundle ID：`local.glaudex`（3.0.0 之前是 `local.codex-menu-meter`）
 - 技术栈：Electron 43、Node.js、原生 Swift Touch Bar helper、Objective-C++ 面板窗口模块（Node-API）
@@ -201,7 +201,11 @@ Token 活动读取 `token_count` 事件，并排除子代理继承的父任务�
 - 雷达：`https://claudecoderadar.com/data/claude-code-radar.json`（原站已改作他用，取不到时界面按中性状态处理，
   错误码 `radar-source-unavailable`）
 - 服务状态：`https://status.claude.com/api/v2/summary.json`（只看 Claude Code、Claude API 组件）
-- Token：`~/.claude/projects`
+- Token：`~/.claude/projects`，以及 Claude 桌面端 Cowork 模式的
+  `~/Library/Application Support/Claude/local-agent-mode-sessions/<账号>/<组织>/local_<会话>/.claude/projects/*/*.jsonl`
+  （3.0.2 起，`listCoworkProjectDirs`；`skills-plugin` 目录不读；项目名统一记成「Cowork」）。续接 / fork 会话时 Claude
+  把旧记录抄进新文件：记录时间比文件创建时间早 5 秒以上的算抄来的（`labelClaudeEntries` 的 `copied`），不进存档；
+  现扫视图里按 `message.id:requestId` 去重，文件按创建时间排序。
 
 Claude OAuth 失效（401）时允许刷新一次，并写回原凭证来源；刷新后仍是 401，再换另一份凭据（文件和钥匙串里
 不同的那份）试一次。凭据失效或缺失时面板显示「重新连接」卡片（第 16 节）。官方额度失败时保留最近一次
@@ -233,6 +237,10 @@ Kimi / GLM 的 API Key 存在 macOS 钥匙串（2.0.0 起），服务名 `Codex 
   做完把该平台的 `backfilled` 记成 true，之后只增量更新。回填完成前 `history.status` 是 `pending`，完成后是
   `ready`；`coverageStart` 是存档里最早有记录的一天。开发者本机首次回填约 86 秒，主进程内存最高约 430 MB。
 - 存档版本 `DAILY_STORE_VERSION` 变了（改了汇总口径）时，已存的天先保留，回填重跑一遍，能从日志重算的天以新算的为准。
+- **3.0.2 起存档是 v2（按来源记账）**，细节见 6.9：每天按日志来源（`sourceKeyOf`，`codex:<会话 id>` / `claude:<文件路径>`
+  的哈希）各记一份分量，同一来源取逐项最大值，日汇总由各来源相加；v1 的天整体作为基线 `lb` 保留。回填按文件记
+  `scanned[来源] = {g: "大小:修改时间", c: 当时的窗口起点}`，只补扫没扫过、或变过且窗口起点挪过的文件；读失败
+  不记账，`backfilled` 留 false（界面「待补全」），每 10 分钟再试（`HISTORY_RESCAN_MS`）。
 - Token 活动的四种范围：7 天（按天的分色柱状图）、30 天（格子）、1 年、周报。本机记着的范围是发布前用过的
   `quarter`（90 天，发布前按用户要求删掉）时按 30 天显示。
 - 1 年视图是 12 个自然月（本月算到今天），画成一条折线：平台主色、2px，下面一层很淡的面积；本地记录开始之前
@@ -386,6 +394,65 @@ Touch Bar（2.2.0）：Antigravity 固定三栏 `5h | 7d | GPT/Claude`（`buildA
 - **30 天格子深浅**：两端共用 `heatLevels`，按窗口内有用量的天排名分五档（以前按占最高那天的比例，一两天特别忙时其余全挤在最浅档）。
 - **额度曲线图例在右**（只改了桌面）：`.trend-section > .disclosure-content` 是两列网格，`#usageTrend` 和 `.trend-card` 用 `display: contents`
   把 SVG 和节奏文字直接排进网格；`TREND_W` 232、`TREND_H` 100，SVG 宽度 100%、高度按比例。手机的迷你曲线没动。
+
+### 6.9 3.0.2：修复手册 14 项与 Cowork
+
+依据是 `docs/AUDIT-3.0.1.html` 和桌面上的《Glaudex 3.0.1 修复手册》（基线 bbce956）。按编号：
+
+- **01 截图输出**：`scripts/qa-output.js` 统一解析 `--output` / `--output-dir` / 位置参数，只写 `.png`、拒绝写进 `src`、`scripts`、`test` 等
+  源码目录，没给路径时写到新建的临时目录。`qa-render`、`qa-settings`、`qa-mobile`、`qa-cloud-sync` 都用它。
+  注意 zsh 不按空格拆未加引号的变量，循环里拼参数时要写全，不然会把几个参数当成一个、截图落进临时目录。
+- **02 手机 QA**：`qa-mobile.js` 按 `PLATFORM_TABS` 走真实控件，失败时报步骤、选择器和页面报错；`--quick` 是 CI 用的短流程
+  （`.github/workflows/ci.yml`），要三个主平台都有数据，先 `node scripts/make-demo-state.js > state.json`。
+  默认的 `test/fixtures/qa-state.json` 没有近 24 小时的额度采样，小屏的「额度曲线」入口用它测不到，要用演示数据。
+- **03 迁移**：`src/legacy-migration.js` 的 `createMigrator().migrate()`。标记文件 `.legacy-migration.json`（pending / migrating / done，
+  `committed` 记已提交的项），先复制到 `.legacy-migration-staging` 校验再逐项提交；冲突时设置以新目录为准、补上旧目录的云同步配对，
+  `token-daily.json` 用 `mergeStores` 合并，`usage-history.json` 按时间戳并集，其余以新目录为准；合并前的新目录文件进
+  `legacy-migration-backup-<时间>/`，旧目录最后改名 `codex-menu-meter.migrated-<时间>`。旧版在跑时只登记 pending，
+  `watchPendingLegacyMigration` 每分钟看一次，旧版退出后重启一次完成迁移。设了 `CMM_USER_DATA_DIR` 时不迁移。
+- **04 / 05 存档 v2**：`src/daily-store.js`。内存里每天 `{src: {来源: {i: 会话哈希, m: {型号: {分档: [未缓存, 5m 写, 1h 写, 读, 输出, 请求]}}}}, lb?}`，
+  派生字段由 `recomputeDay` 现算；文件里每天只存 `src` 和 `lb`。v1 的天转成基线 `lb`：按型号比较，基线比各来源合计多出来的部分
+  记进这个型号最大的那一档；来源把基线全部盖住、会话数也不少于基线时去掉 `lb`，没盖住又有重叠时这天标 `estimated`。
+  第一次启动转换时原文件另存 `token-daily.json.v1.bak`。3.0.1 读 v2 存档会把每一天都丢掉（找不到 `t`），所以退回 3.0.1 要用这个备份。
+  开发者本机真实数据（12-02，在数据副本上跑）：转换并补扫后 Codex 73 天（扫 100 个文件）、Claude 43 天（扫 35 个）、Google 6 天，
+  没有哪天变少，Codex 和 Google 每天都和旧存档一样；Claude 7-09 到 8-05 多出约 5,000 万 token，是 Cowork 的 7 个会话日志
+  （7 个都进了扫描索引）；11-24 到 11-26 三天标估算（旧存档那几天比日志现算的多，拆不开，保留较大的旧数）；文件从 37 KB 变成 121 KB。
+- **06 额度判读**：`src/codex-usage.js` 的 `normalizeUsage(raw, resetCredits, previous)`：百分比读不出来时沿用上次的窗口并标
+  `stale` 和 `asOf`，没有上次就是 null；`recordUsageSample`、`checkUsageAlerts`、`usage-pace.js` 的 `computePace` 都跳过 stale。
+  `fiveHourUnlimited` 只在只有一个窗口、它是周窗口（长度至少 1 天）时为 true。
+- **07 费用**：费用存原值，只在显示时取两位（`cards.js` 的 `formatUsd`）。提示长度分档改成 `model-pricing.js` 的 `promptBucketOf`：
+  边界取 `PROMPT_CLASSES` 和价格表里所有 `above` 阈值的并集，档位键 `s<lo>~<hi>`；价格表新出现的阈值落在旧档中间时，
+  这一档按两种价分别算出下限和上限，日汇总带 `costUsdHigh` / `costEstimated`，界面显示范围（`formatCostRange`）。
+- **08 设置**：渲染层 `settings.js` 只发这次改的字段（平台开关按 id），在途的改动叠在已保存值上显示；主进程 `enqueueSettingsWrite`
+  排队合并、`writeFileAtomic` 先写临时文件再改名（权限 0600），写成功才更新内存并广播。失败时 `#saveState` 变成可点的「保存失败 · 点此重试」。
+- **09 手机快照**：`mobile-server.js` 不再截型号（日明细、1 年历史都保留全部型号）。云同步加密后超过
+  `CLOUD_SYNC_MAX_BODY_BYTES`（1 MiB 减 8 KiB）时，按 12、6、3 依次只留用量最大的几个型号，其余并成
+  `glaudex:folded-models`（界面「其他型号（已折叠）」），和真正没记型号的 `other`（「未知型号」）分开。
+- **10 小屏曲线**：`mobile.js` 的 `fitPaceCard`：整页放不下曲线时显示 `#paceToggle`（「额度曲线」+ 一行摘要），点开展开、再点收起。
+- **11 键盘**：30 天格子用 roving tabindex（`moveTokenDayFocus`），方向键按 `--token-cols` 的行列走、越界不动，Home / End，
+  Enter / 空格选中（`aria-pressed`）；重画后按日期把焦点放回去。
+- **12 热力图**：`heatLevels` 用「不大于当前值的天数」排名，最大值恒为 5 档；月初格写「月/1」；图例和 `aria-label` 带「按本期用量排名」，
+  30 天明细下有一句说明（`heatmapRankTip`）。
+- **13 明细入口**：`.quota-details-toggle` 常显（22px 高的胶囊，带焦点环）。
+- **14 名称与来源**：设置窗口标题、版本行用 `app.getName()`（IPC `app:name`）；GPT 重置页来源写「Codex 官方用量」，
+  第三方雷达链接 `#openRadarSite` 放在雷达页的「筛选与数据说明」里。钥匙串服务名照旧不改。
+  设置页（用户 12-02 指出「还有几处没改为新名字」）：`openAtLoginHint` / `quitAppHint` 带 `{name}`（`settings.js` 的
+  `applyLanguage` 给所有 `data-i18n` 传 `{ name: appName }`）；「跟随前台应用」写 GPT / Claude / Google；Google 行去掉「要开着才能读」；
+  「打开 GPT 雷达」（IPC `app:open-radar`）只开 `RADAR_HOME`，不再按当前平台开 Claude 雷达站；「平台显示」；英文通知 the meter → Glaudex。
+- **04 的补扫规则**抽成 `src/history-backfill.js` 的 `backfillFiles`（文件读写由 `main.js` 传进去），`test/history-backfill.test.js` 覆盖
+  先空扫后放入 60 天前 100 token、读失败待补全再补齐、空文件算扫过、移动压缩只算一次、窗口内交给现扫。
+- **Cowork**（用户原话「Claude的work模式用量无法读取」，12-02 又说「cowork使用了10%左右的周Fable的额度」「下面直方图里面要加入统计啊，不然额度对不上」）：
+  - 本机虚拟机里跑的 Cowork：日志在 `local-agent-mode-sessions/.../local_<id>/.claude/projects`，见 6.2。虚拟机会话盘是
+    `~/Library/Application Support/Claude/vm_bundles/claudevm.bundle/sessiondata.img`，它的修改时间能看出最近有没有在本机跑过。
+  - 云端跑的 Cowork 本机不留日志。官方 `/api/oauth/usage` 有 `seven_day_breakdown`（`as_of`、`window_started_at`、
+    `rows[{key: claude_code|chat|cowork|other, display_name, percent（占本周用量）, percent_of_limit（占周额度，整数）}]`）和
+    `weekly_scoped_shares`。`claude-usage.js` 解析成 `surfaceBreakdown`，`cards.js` 的 `surfaceBreakdownHtml` 在额度明细里画「各入口用量 · 本周」。
+    周窗口另存 `usedPrecise`（`utilization_precise`）。
+  - 估算 `src/cowork-estimate.js`：点数 = 份额 × `usedPrecise`；同一周（开始时间相差 10 分钟内算同一周，接口每次的小数秒不同）点数涨了多少记到当天；
+    换算比例 = 本机 `windows.week` 的 token / 费用 ÷ Claude Code 的点数（点数不到 0.5 不校准），今天这一项跟着最新比例走，旧日子不变。
+    `main.js` 的 `noteCoworkUsage` 在 Claude 额度和 Claude 活动刷新后各调一次，存 `userData/cowork-estimate.json`；
+    `attachCoworkEstimate` 把估算作为型号 `glaudex:cowork-estimate`（界面「Cowork（云端·估算）」，紫色 misc 系）并进 `days` 和 `history.days`，
+    日汇总带 `coworkEstimate`。周报和额度卡明细里的本机 token 不含它。
 
 ## 7. 前台应用自动切换
 

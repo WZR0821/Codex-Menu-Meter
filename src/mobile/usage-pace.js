@@ -42,6 +42,8 @@
   // 返回 null 表示没有可用数据；其余情况都给出 status 与 tier，界面按 tier 上色、按 status 出文案。
   function computePace(windowValue, { durationMs, now = Date.now() } = {}) {
     if (!windowValue || typeof windowValue !== 'object') return null;
+    // 这次没读出来、沿用上次值的窗口不预测（3.0.2）。
+    if (windowValue.stale) return null;
     const usedPercent = Number(windowValue.usedPercent);
     if (!Number.isFinite(usedPercent)) return null;
     const resetAt = Number(windowValue.resetAt) || null;

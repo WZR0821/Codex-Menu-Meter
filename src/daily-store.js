@@ -1,13 +1,36 @@
-// 每日用量汇总落盘（2.0.0）。
+// 每日用量汇总落盘（2.0.0 起；3.0.2 改成按来源存）。
 // 本机日志不会一直留着（Claude Code 默认只留 30 天），要看一年就得自己存每天的汇总。
-// 每天按「模型 × 速度 × 提示长度档」存 token 分量（未缓存输入、5 分钟缓存写、1 小时缓存写、缓存读、输出、请求数），
-// 费用不存，每次按当时的价格表重算：改价、价格表自动更新后，旧数据跟着按新价算。
-const { componentsCostUsd, promptClassOf, entryPromptTokens } = require('./model-pricing');
+//
+// 3.0.2 的格式（version 2）：每天按「来源」分开存贡献，来源是一个日志文件（Claude、Codex）或一个会话（Antigravity）：
+//   days[日期] = { src: { 来源键: { i: 会话键, m: { 型号: { 分档键: [未缓存输入, 5 分钟缓存写, 1 小时缓存写, 缓存读, 输出, 请求数] } } } },
+//                  lb: 旧版汇总（可选） }
+// 同一来源的日志只会追加，所以同一来源同一天按分量取大：重复扫描不翻倍；源日志被删后已记下的贡献照留；
+// 另一个会话的新用量是另一个来源，直接加上去（3.0.1 只比整天合计取大，A 删了、B 新增时 B 会被吞掉）。
+// 来源键、会话键只存哈希，不存路径。
+// 旧版（version 1）只有整天汇总，拆不出来源：升级后放进 lb，和新来源之和逐分量取大，
+// 新来源全部盖过它时丢掉；盖不过时这一天标「估算」（可能偏少，但不会重复计数）。
+//
+// 分档键（3.0.2）："s64000~100000" 表示标准档、提示长度在 (64000, 100000] 之间，"f272000~" 是快速档且 272000 以上。
+// 边界取记录当时价格表里出现过的所有门槛（model-pricing.js 的 promptBucketOf）；旧键 "s0" "s100" 等按千 token 的旧门槛解析。
+// 费用不存，每次按当时的价格表重算；档内出现了新门槛的，费用给出上下限并标成估算。
+const { componentsCostUsd, promptBucketOf, entryPromptTokens, priceThresholds } = require('./model-pricing');
+const { createHash } = require('node:crypto');
 
-const DAILY_STORE_VERSION = 1;
+const DAILY_STORE_VERSION = 2;
 // 存两年多一点；界面目前最多用到近一年和它的前一段。
 const DAILY_STORE_MAX_DAYS = 800;
 const PROVIDERS = ['codex', 'claude', 'antigravity'];
+const LEGACY_CLASSES = [0, 100_000, 128_000, 200_000, 272_000];
+const DAY_KEY = /^\d{4}-\d{2}-\d{2}$/;
+const TIER_KEY = /^[sf](\d+(~\d*)?)$/;
+
+// 各平台的加权系数（未缓存输入、5 分钟缓存写、1 小时缓存写、缓存读、输出），和各自解析器里 entry.weighted 的算法一致：
+// Codex 见 codex-token-activity.js，Claude 见 claude-token-activity.js，Antigravity 见 antigravity.js。
+const WEIGHT_COEFFICIENTS = Object.freeze({
+  codex: [1, 1, 1, 0.1, 6],
+  claude: [1, 1.25, 1.25, 0.1, 5],
+  antigravity: [1, 1, 1, 0.1, 6]
+});
 
 function num(value) {
   const number = Number(value);
@@ -19,240 +42,361 @@ function localIsoDate(ms) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
-function createDayAccumulator() {
-  return { t: 0, io: 0, in: 0, ci: 0, w: 0, sessions: new Set(), models: new Map() };
+function shortHash(value) {
+  return createHash('sha256').update(String(value)).digest('base64url').slice(0, 16);
 }
 
-// 分档键：s/f（标准 / 快速档）+ 提示长度档下界（千 token），如 s0、s272、f0。
-function tierKey(entry) {
-  return `${entry?.speed === 'fast' ? 'f' : 's'}${Math.round(promptClassOf(entryPromptTokens(entry)) / 1000)}`;
+// 存档里的来源键：补扫进度（scanned）也用同一个键，所以主进程从这里取。
+function sourceKeyOf(source) {
+  return shortHash(source);
 }
 
-function addEntry(accumulator, entry) {
-  accumulator.t += num(entry.tokens);
-  accumulator.io += num(entry.ioTokens);
-  accumulator.in += num(entry.inputTokens);
-  accumulator.ci += num(entry.cachedInputTokens);
-  accumulator.w += num(entry.weighted);
-  if (entry.sessionId) accumulator.sessions.add(entry.sessionId);
-  const model = String(entry.model || '?');
-  let tiers = accumulator.models.get(model);
-  if (!tiers) {
-    tiers = {};
-    accumulator.models.set(model, tiers);
+// 型号名来自日志，可能是任意字符串：用没有原型的对象装，"__proto__" 之类的名字也只是普通键。
+function dict() {
+  return Object.create(null);
+}
+
+function tierKeyFor(entry) {
+  const { lo, hi } = promptBucketOf(entryPromptTokens(entry));
+  return `${entry?.speed === 'fast' ? 'f' : 's'}${lo}~${Number.isFinite(hi) ? hi : ''}`;
+}
+
+// 分档键 → { fast, lo, hi }：提示长度在 (lo, hi] 之间。解析不了返回 null。
+function parseTierKey(key) {
+  const text = String(key || '');
+  if (!TIER_KEY.test(text)) return null;
+  const fast = text[0] === 'f';
+  const body = text.slice(1);
+  const tilde = body.indexOf('~');
+  if (tilde >= 0) {
+    const lo = Number(body.slice(0, tilde));
+    const hiText = body.slice(tilde + 1);
+    const hi = hiText === '' ? Infinity : Number(hiText);
+    return Number.isFinite(lo) && hi > lo ? { fast, lo, hi } : null;
   }
-  const key = tierKey(entry);
-  const parts = tiers[key] || (tiers[key] = [0, 0, 0, 0, 0, 0]);
-  parts[0] += num(entry.baseInputTokens);
-  parts[1] += num(entry.cacheWrite5mTokens);
-  parts[2] += num(entry.cacheWrite1hTokens);
-  parts[3] += num(entry.cachedInputTokens);
-  parts[4] += num(entry.outputTokens);
-  parts[5] += 1;
+  // 3.0.1 及以前：千 token 为单位的旧门槛。
+  const lo = Number(body) * 1000;
+  if (!LEGACY_CLASSES.includes(lo)) return null;
+  return { fast, lo, hi: LEGACY_CLASSES.find((value) => value > lo) ?? Infinity };
 }
 
-function finishDay(accumulator) {
-  return {
-    t: accumulator.t,
-    io: accumulator.io,
-    in: accumulator.in,
-    ci: accumulator.ci,
-    w: Math.round(accumulator.w),
-    s: accumulator.sessions.size,
-    m: Object.fromEntries(accumulator.models)
-  };
+function cleanParts(parts) {
+  if (!Array.isArray(parts)) return null;
+  const clean = [0, 1, 2, 3, 4, 5].map((index) => num(parts[index]));
+  return clean.some((value) => value > 0) ? clean : null;
 }
 
-// entries → { 'YYYY-MM-DD': 日记录 }，只收 [fromTs, toTs) 之间的条目（不传就不限）。
-function buildDayRecords(entries, { fromTs = -Infinity, toTs = Infinity } = {}) {
-  const days = new Map();
-  for (const entry of entries || []) {
-    const ts = Number(entry?.ts);
-    if (!Number.isFinite(ts) || ts < fromTs || ts >= toTs) continue;
-    const day = localIsoDate(ts);
-    let accumulator = days.get(day);
-    if (!accumulator) {
-      accumulator = createDayAccumulator();
-      days.set(day, accumulator);
+// { 型号: { 分档: 分量 } }，丢掉坏键和空分量。
+function cleanModels(raw) {
+  const models = dict();
+  if (!raw || typeof raw !== 'object') return models;
+  for (const [model, tiers] of Object.entries(raw)) {
+    if (!model || !tiers || typeof tiers !== 'object') continue;
+    const cleanTiers = dict();
+    for (const [key, parts] of Object.entries(tiers)) {
+      if (!parseTierKey(key)) continue;
+      const clean = cleanParts(parts);
+      if (clean) cleanTiers[key] = clean;
     }
-    addEntry(accumulator, entry);
+    if (Object.keys(cleanTiers).length) models[String(model).slice(0, 200)] = cleanTiers;
   }
-  return Object.fromEntries([...days].map(([day, accumulator]) => [day, finishDay(accumulator)]));
+  return models;
 }
 
-// 增量版：回填时一个文件一个文件地往里加，不必把全部条目留在内存里。
-function createDayRecordBuilder() {
-  const days = new Map();
-  return {
-    add(entry) {
-      const ts = Number(entry?.ts);
-      if (!Number.isFinite(ts)) return;
-      const day = localIsoDate(ts);
-      let accumulator = days.get(day);
-      if (!accumulator) {
-        accumulator = createDayAccumulator();
-        days.set(day, accumulator);
+function partsTokens(parts) {
+  return num(parts?.[0]) + num(parts?.[1]) + num(parts?.[2]) + num(parts?.[3]) + num(parts?.[4]);
+}
+
+function partsWeight(parts, coefficients) {
+  let weight = 0;
+  for (let index = 0; index < 5; index += 1) weight += num(parts[index]) * coefficients[index];
+  return weight;
+}
+
+// 由来源贡献（和旧版汇总）重算这一天的合计。m、t、io 等都不落盘，读进来时重算。
+function recomputeDay(record, provider) {
+  const sum = dict();
+  const sessions = new Set();
+  for (const source of Object.values(record.src || {})) {
+    if (source.i) sessions.add(source.i);
+    for (const [model, tiers] of Object.entries(source.m || {})) {
+      const target = sum[model] || (sum[model] = dict());
+      for (const [key, parts] of Object.entries(tiers)) {
+        const into = target[key] || (target[key] = [0, 0, 0, 0, 0, 0]);
+        for (let index = 0; index < 6; index += 1) into[index] += num(parts[index]);
       }
-      addEntry(accumulator, entry);
-    },
-    finish() {
-      return Object.fromEntries([...days].map(([day, accumulator]) => [day, finishDay(accumulator)]));
     }
-  };
+  }
+  let estimated = false;
+  let legacySessions = 0;
+  if (record.lb) {
+    // 旧版汇总的分档键和新的不一样（"s0" 对 "s0~100000"），按型号比合计：
+    // 新来源之和逐分量盖过旧汇总的型号用新的；盖不过的，差额按旧汇总里用量最多的那一档补上（合计等于两边取大）。
+    let covered = true;
+    const totalsOf = (tiers) => {
+      const total = [0, 0, 0, 0, 0, 0];
+      for (const parts of Object.values(tiers || {})) for (let index = 0; index < 6; index += 1) total[index] += num(parts[index]);
+      return total;
+    };
+    for (const [model, legacyTiers] of Object.entries(record.lb.m || {})) {
+      const target = sum[model] || (sum[model] = dict());
+      const legacyTotal = totalsOf(legacyTiers);
+      const current = totalsOf(target);
+      const deficit = legacyTotal.map((value, index) => Math.max(0, value - current[index]));
+      if (!deficit.slice(0, 5).some((value) => value > 0)) continue;
+      covered = false;
+      let biggest = null;
+      for (const [key, parts] of Object.entries(legacyTiers)) {
+        if (!biggest || partsTokens(parts) > partsTokens(legacyTiers[biggest])) biggest = key;
+      }
+      const into = target[biggest] || (target[biggest] = [0, 0, 0, 0, 0, 0]);
+      for (let index = 0; index < 6; index += 1) into[index] += deficit[index];
+    }
+    if (covered && sessions.size >= num(record.lb.s)) delete record.lb;
+    else {
+      // 只有旧版汇总、没有新来源的天照旧版的数，不算估算；有新来源但盖不过旧汇总时，
+      // 拆不出两边重叠了多少，按大的算并标「估算」（可能偏少）。
+      estimated = !covered && Object.keys(record.src || {}).length > 0;
+      legacySessions = num(record.lb.s);
+    }
+  }
+  const coefficients = WEIGHT_COEFFICIENTS[provider] || WEIGHT_COEFFICIENTS.codex;
+  let t = 0;
+  let io = 0;
+  let input = 0;
+  let cached = 0;
+  let weighted = 0;
+  for (const tiers of Object.values(sum)) {
+    for (const parts of Object.values(tiers)) {
+      const [base, write5m, write1h, read, output] = parts;
+      t += base + write5m + write1h + read + output;
+      io += base + write5m + write1h + output;
+      input += base + write5m + write1h + read;
+      cached += read;
+      weighted += partsWeight(parts, coefficients);
+    }
+  }
+  record.m = sum;
+  record.t = t;
+  record.io = io;
+  record.in = input;
+  record.ci = cached;
+  record.w = Math.round(weighted);
+  record.s = Math.max(sessions.size, legacySessions);
+  record.estimated = estimated;
+  return record;
+}
+
+function emptyDay() {
+  return { src: dict() };
 }
 
 function emptyProviderStore() {
-  return { backfilled: false, coverageStart: null, days: {} };
+  return { backfilled: false, coverageStart: null, days: dict(), scanned: dict() };
+}
+
+function noteCoverage(providerStore, day) {
+  if (!providerStore.coverageStart || day < providerStore.coverageStart) {
+    providerStore.coverageStart = day;
+    return true;
+  }
+  return false;
+}
+
+// 把一批条目按（天 × 来源）汇总后并进存储。
+// entry.source：来源（日志文件或会话），没有时用 sessionId；entry.sessionId 决定会话数。
+// 同一来源同一天逐分量取大，所以同一批再并一次不算变化；只覆盖到这一天一部分的批次（统计窗口起点那天）也不会把已存的压小。
+function ingestEntries(providerStore, entries, { provider = null, fromTs = -Infinity, toTs = Infinity } = {}) {
+  const batch = new Map();
+  for (const entry of entries || []) {
+    const ts = Number(entry?.ts);
+    if (!Number.isFinite(ts) || ts < fromTs || ts >= toTs) continue;
+    const parts = [entry.baseInputTokens, entry.cacheWrite5mTokens, entry.cacheWrite1hTokens, entry.cachedInputTokens, entry.outputTokens].map(num);
+    if (!parts.some((value) => value > 0)) continue;
+    const day = localIsoDate(ts);
+    const sourceName = entry.source || entry.sessionId || entry.sourceFile || '?';
+    const sourceKey = sourceKeyOf(sourceName);
+    let dayBatch = batch.get(day);
+    if (!dayBatch) {
+      dayBatch = new Map();
+      batch.set(day, dayBatch);
+    }
+    let source = dayBatch.get(sourceKey);
+    if (!source) {
+      source = { i: shortHash(entry.sessionId || sourceName), m: dict() };
+      dayBatch.set(sourceKey, source);
+    }
+    const model = String(entry.model || '?').slice(0, 200);
+    const tiers = source.m[model] || (source.m[model] = dict());
+    const key = tierKeyFor(entry);
+    const into = tiers[key] || (tiers[key] = [0, 0, 0, 0, 0, 0]);
+    for (let index = 0; index < 5; index += 1) into[index] += parts[index];
+    into[5] += 1;
+  }
+
+  let changed = false;
+  for (const [day, sources] of batch) {
+    let record = providerStore.days[day];
+    let dayChanged = false;
+    if (!record) {
+      record = emptyDay();
+      providerStore.days[day] = record;
+    }
+    record.src ||= dict();
+    for (const [sourceKey, incoming] of sources) {
+      const stored = record.src[sourceKey];
+      if (!stored) {
+        record.src[sourceKey] = incoming;
+        dayChanged = true;
+        continue;
+      }
+      for (const [model, tiers] of Object.entries(incoming.m)) {
+        const target = stored.m[model] || (stored.m[model] = dict());
+        for (const [key, parts] of Object.entries(tiers)) {
+          const into = target[key];
+          if (!into) {
+            target[key] = parts;
+            dayChanged = true;
+            continue;
+          }
+          for (let index = 0; index < 6; index += 1) {
+            if (parts[index] > into[index]) {
+              into[index] = parts[index];
+              dayChanged = true;
+            }
+          }
+        }
+      }
+    }
+    if (dayChanged) {
+      recomputeDay(record, provider);
+      changed = true;
+    }
+    if (noteCoverage(providerStore, day)) changed = true;
+  }
+  return changed;
+}
+
+// 测试和演示数据用：一批条目 → { 日期: 日记录 }。
+function buildDayRecords(entries, options = {}) {
+  const store = emptyProviderStore();
+  ingestEntries(store, entries, options);
+  return store.days;
+}
+
+function normalizeSource(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const models = cleanModels(raw.m);
+  if (!Object.keys(models).length) return null;
+  return { i: typeof raw.i === 'string' ? raw.i.slice(0, 64) : '', m: models };
 }
 
 function normalizeStore(raw) {
   const store = { version: DAILY_STORE_VERSION, providers: {} };
-  const sameVersion = raw?.version === DAILY_STORE_VERSION;
+  const version = Number(raw?.version);
+  const current = version === DAILY_STORE_VERSION;
   for (const provider of PROVIDERS) {
     const source = raw?.providers?.[provider];
     const next = emptyProviderStore();
     if (source && typeof source === 'object') {
       for (const [day, record] of Object.entries(source.days || {})) {
-        if (/^\d{4}-\d{2}-\d{2}$/.test(day) && record && typeof record === 'object' && Number.isFinite(Number(record.t))) {
-          next.days[day] = record;
+        if (!DAY_KEY.test(day) || !record || typeof record !== 'object') continue;
+        const day2 = emptyDay();
+        if (current) {
+          for (const [key, value] of Object.entries(record.src || {})) {
+            const clean = normalizeSource(value);
+            if (clean) day2.src[String(key).slice(0, 64)] = clean;
+          }
+          if (record.lb && typeof record.lb === 'object') {
+            const models = cleanModels(record.lb.m);
+            if (Object.keys(models).length) day2.lb = { s: num(record.lb.s), m: models };
+          }
+        } else if (Number.isFinite(Number(record.t))) {
+          // 旧版的整天汇总：拆不出来源，留作基线。
+          const models = cleanModels(record.m);
+          if (Object.keys(models).length) day2.lb = { s: num(record.s), m: models };
+        }
+        if (!Object.keys(day2.src).length && !day2.lb) continue;
+        next.days[day] = recomputeDay(day2, provider);
+      }
+      if (current && source.scanned && typeof source.scanned === 'object') {
+        for (const [key, value] of Object.entries(source.scanned)) {
+          if (value && typeof value === 'object' && typeof value.g === 'string') {
+            next.scanned[String(key).slice(0, 64)] = { g: value.g.slice(0, 80), c: typeof value.c === 'string' ? value.c.slice(0, 10) : '' };
+          }
         }
       }
-      // 版本变了（汇总口径改过）：已存的天先留着，回填重跑一遍，能从日志重算的天以新算的为准。
-      next.backfilled = sameVersion && source.backfilled === true;
-      next.rebuild = !sameVersion;
-      next.coverageStart = typeof source.coverageStart === 'string' ? source.coverageStart : null;
+      next.backfilled = current && source.backfilled === true;
+      next.coverageStart = typeof source.coverageStart === 'string' && DAY_KEY.test(source.coverageStart) ? source.coverageStart : null;
+      for (const day of Object.keys(next.days)) noteCoverage(next, day);
     }
     store.providers[provider] = next;
   }
   return store;
 }
 
-function earliestDay(days) {
-  let earliest = null;
-  for (const day of Object.keys(days)) {
-    if (!earliest || day < earliest) earliest = day;
-  }
-  return earliest;
-}
-
-// 各平台的加权系数（未缓存输入、5 分钟缓存写、1 小时缓存写、缓存读、输出），和各自解析器里 entry.weighted 的算法一致：
-// Codex 见 codex-token-activity.js，Claude 见 claude-token-activity.js，Antigravity 见 antigravity.js。
-const WEIGHT_COEFFICIENTS = Object.freeze({
-  codex: [1, 1, 1, 0.1, 6],
-  claude: [1, 1.25, 1.25, 0.1, 5],
-  antigravity: [1, 1, 1, 0.1, 6]
-});
-
-function tierPartsWeight(parts, coefficients) {
-  let weight = 0;
-  for (let index = 0; index < 5; index += 1) weight += num(parts[index]) * coefficients[index];
-  return weight;
-}
-
-function tierPartsTokens(parts) {
-  if (!Array.isArray(parts)) return 0;
-  return num(parts[0]) + num(parts[1]) + num(parts[2]) + num(parts[3]) + num(parts[4]);
-}
-
-function modelRecordTokens(tiers) {
-  let total = 0;
-  for (const parts of Object.values(tiers || {})) total += tierPartsTokens(parts);
-  return total;
-}
-
-// 按模型 × 分档保底合并单日记录：会话被删除后，已存档的旧模型（如 Antigravity 的 Opus 5 / GPT）
-// 不会被同一天新产生的其他模型用量整天覆写抹掉。
-function mergeModelDayRecord(stored, incoming, provider = null) {
-  const storedModels = stored?.m && typeof stored.m === 'object' ? stored.m : null;
-  const incomingModels = incoming?.m && typeof incoming.m === 'object' ? incoming.m : null;
-  if (!storedModels || !incomingModels) return null;
-
-  const mergedModels = {};
-  const modelNames = new Set([...Object.keys(storedModels), ...Object.keys(incomingModels)]);
-  let preservedMissingModels = 0;
-  let total = 0;
-  let io = 0;
-  let input = 0;
-  let cachedInput = 0;
-  let weighted = 0;
-  const coefficients = WEIGHT_COEFFICIENTS[provider] || null;
-
-  for (const model of modelNames) {
-    const prevTiers = storedModels[model] || null;
-    const nextTiers = incomingModels[model] || null;
-    if (prevTiers && !nextTiers) preservedMissingModels += 1;
-    const tierKeys = new Set([...Object.keys(prevTiers || {}), ...Object.keys(nextTiers || {})]);
-    const mergedTiers = {};
-    for (const key of tierKeys) {
-      const prevParts = Array.isArray(prevTiers?.[key]) ? prevTiers[key].map(num) : null;
-      const nextParts = Array.isArray(nextTiers?.[key]) ? nextTiers[key].map(num) : null;
-      const chosen = !prevParts
-        ? nextParts
-        : !nextParts
-          ? prevParts
-          : tierPartsTokens(nextParts) >= tierPartsTokens(prevParts)
-            ? nextParts
-            : prevParts;
-      if (!chosen) continue;
-      mergedTiers[key] = chosen;
-      const [base, write5m, write1h, read, output] = chosen;
-      total += base + write5m + write1h + read + output;
-      io += base + write5m + write1h + output;
-      input += base + write5m + write1h + read;
-      cachedInput += read;
-      if (coefficients) weighted += tierPartsWeight(chosen, coefficients);
-    }
-    if (Object.keys(mergedTiers).length) mergedModels[model] = mergedTiers;
-  }
-
-  // 如果所有模型完全来自新记录且未额外保留旧模型，沿用 incoming 自身精确加权值与会话数。
-  const sameAsIncoming = preservedMissingModels === 0
-    && JSON.stringify(mergedModels) === JSON.stringify(incomingModels);
-  if (sameAsIncoming) {
-    return {
-      ...incoming,
-      s: Math.max(num(stored.s), num(incoming.s))
-    };
-  }
-  const sameAsStored = JSON.stringify(mergedModels) === JSON.stringify(storedModels);
-  if (sameAsStored) return stored;
-
-  return {
-    t: total,
-    io,
-    in: input,
-    ci: cachedInput,
-    // 知道平台时按它的系数从合并后的分量重算；不知道时（旧调用）只能取两边较大的那个。
-    w: coefficients ? Math.round(weighted) : Math.max(num(stored.w), num(incoming.w)),
-    s: Math.max(num(stored.s), num(incoming.s) + (preservedMissingModels > 0 ? 1 : 0)),
-    m: mergedModels
-  };
-}
-
-// 把新算出的日记录并进存储。日志或会话会被清理（Claude Code 默认 30 天、Antigravity 删除会话），
-// 所以按模型 × 分档保底合并，不会把已存档的模型覆盖抹掉；replace=true（口径升级后的重建）时以新算的为准。
-function mergeDayRecords(providerStore, records, { replace = false, provider = null } = {}) {
+// 两份存储合并（改名迁移时新旧两个目录都有历史）：同一天同一来源逐分量取大，旧版基线也逐分量取大。
+function mergeStores(target, incoming) {
   let changed = false;
-  for (const [day, record] of Object.entries(records || {})) {
-    const stored = providerStore.days[day];
-    if (stored && !replace) {
-      const merged = mergeModelDayRecord(stored, record, provider);
-      if (merged) {
-        if (merged === stored || JSON.stringify(stored) === JSON.stringify(merged)) continue;
-        providerStore.days[day] = merged;
-        changed = true;
-        continue;
+  for (const provider of PROVIDERS) {
+    const into = target.providers[provider] || (target.providers[provider] = emptyProviderStore());
+    const from = incoming?.providers?.[provider];
+    if (!from) continue;
+    for (const [day, record] of Object.entries(from.days || {})) {
+      let stored = into.days[day];
+      if (!stored) {
+        stored = emptyDay();
+        into.days[day] = stored;
       }
-      if (num(record.t) < num(stored.t)) continue;
+      let dayChanged = false;
+      for (const [key, source] of Object.entries(record.src || {})) {
+        const existing = stored.src[key];
+        if (!existing) {
+          stored.src[key] = JSON.parse(JSON.stringify(source));
+          dayChanged = true;
+          continue;
+        }
+        for (const [model, tiers] of Object.entries(source.m || {})) {
+          const targetTiers = existing.m[model] || (existing.m[model] = dict());
+          for (const [tierKey, parts] of Object.entries(tiers)) {
+            const current = targetTiers[tierKey] || (targetTiers[tierKey] = [0, 0, 0, 0, 0, 0]);
+            for (let index = 0; index < 6; index += 1) {
+              if (num(parts[index]) > current[index]) {
+                current[index] = num(parts[index]);
+                dayChanged = true;
+              }
+            }
+          }
+        }
+      }
+      if (record.lb) {
+        stored.lb ||= { s: 0, m: dict() };
+        if (num(record.lb.s) > num(stored.lb.s)) {
+          stored.lb.s = num(record.lb.s);
+          dayChanged = true;
+        }
+        for (const [model, tiers] of Object.entries(record.lb.m || {})) {
+          const targetTiers = stored.lb.m[model] || (stored.lb.m[model] = dict());
+          for (const [tierKey, parts] of Object.entries(tiers)) {
+            const current = targetTiers[tierKey] || (targetTiers[tierKey] = [0, 0, 0, 0, 0, 0]);
+            for (let index = 0; index < 6; index += 1) {
+              if (num(parts[index]) > current[index]) {
+                current[index] = num(parts[index]);
+                dayChanged = true;
+              }
+            }
+          }
+        }
+      }
+      if (dayChanged) {
+        recomputeDay(stored, provider);
+        changed = true;
+      }
+      if (noteCoverage(into, day)) changed = true;
     }
-    if (stored && JSON.stringify(stored) === JSON.stringify(record)) continue;
-    providerStore.days[day] = record;
-    changed = true;
-  }
-  const earliest = earliestDay(providerStore.days);
-  if (earliest && (!providerStore.coverageStart || earliest < providerStore.coverageStart)) {
-    providerStore.coverageStart = earliest;
-    changed = true;
+    for (const [key, value] of Object.entries(from.scanned || {})) {
+      if (!into.scanned[key]) into.scanned[key] = { ...value };
+    }
   }
   return changed;
 }
@@ -275,48 +419,81 @@ function serializeStore(store) {
   const providers = {};
   for (const provider of PROVIDERS) {
     const source = store.providers[provider] || emptyProviderStore();
+    const days = {};
+    for (const [day, record] of Object.entries(source.days || {})) {
+      if (!record) continue;
+      const out = { src: record.src || {} };
+      if (record.lb) out.lb = record.lb;
+      days[day] = out;
+    }
     providers[provider] = {
       backfilled: source.backfilled === true,
       coverageStart: source.coverageStart || null,
-      days: source.days
+      scanned: source.scanned || {},
+      days
     };
   }
   return JSON.stringify({ version: DAILY_STORE_VERSION, savedAt: Date.now(), providers });
 }
 
-function roundCents(value) {
-  return Math.round((Number(value) || 0) * 100) / 100;
+// 一个分档的费用：档内没有该型号的门槛就精确（low === high）；有就给上下限。没有价格返回 null。
+function tierCost(model, key, parts) {
+  const parsed = parseTierKey(key);
+  if (!parsed) return null;
+  const [base, write5m, write1h, read, output] = parts.map(num);
+  const components = { base, write5m, write1h, read, output };
+  const low = componentsCostUsd(model, components, { fast: parsed.fast, promptTokens: parsed.lo + 1 });
+  if (low === null) return null;
+  const inside = priceThresholds(model).filter((above) => above > parsed.lo && above < parsed.hi);
+  if (!inside.length) return { low, high: low };
+  const top = Number.isFinite(parsed.hi) ? parsed.hi : inside.at(-1) + 1;
+  const high = componentsCostUsd(model, components, { fast: parsed.fast, promptTokens: top });
+  return { low: Math.min(low, high), high: Math.max(low, high) };
 }
 
-// 日记录 → 界面用的单日汇总（字段和按日志现算的那 30 天一致，只是没有项目拆分）。费用按当前价格表算。
+// 日记录 → 界面用的单日汇总（字段和按日志现算的那 30 天一致，只是没有项目拆分）。费用按当前价格表算，不四舍五入。
+// costEstimated：有分档因价格表新增门槛而算不准，costUsd 是下限、costUsdHigh 是上限。
+// estimated：这一天来自旧版汇总且现有日志盖不过它，token 数可能偏少。
 function summarizeDayRecord(day, record) {
   let costUsd = 0;
+  let costUsdHigh = 0;
+  let costEstimated = false;
   let unpricedTokens = 0;
   const unpricedModels = new Set();
   const models = [];
   for (const [model, tiers] of Object.entries(record.m || {})) {
     let tokens = 0;
-    let cost = 0;
+    let low = 0;
+    let high = 0;
     let priced = model !== '?';
     for (const [key, parts] of Object.entries(tiers || {})) {
       if (!Array.isArray(parts)) continue;
-      const [base, write5m, write1h, read, output] = parts.map(num);
-      tokens += base + write5m + write1h + read + output;
+      tokens += partsTokens(parts);
       if (!priced) continue;
-      const promptClass = Number(key.slice(1)) * 1000;
-      const value = componentsCostUsd(model, { base, write5m, write1h, read, output }, {
-        fast: key[0] === 'f',
-        promptTokens: promptClass + 1
-      });
-      if (value === null) priced = false;
-      else cost += value;
+      const cost = tierCost(model, key, parts);
+      if (cost === null) priced = false;
+      else {
+        low += cost.low;
+        high += cost.high;
+      }
     }
-    if (priced) costUsd += cost;
-    else {
+    const modelEstimated = priced && high - low > 1e-12;
+    if (priced) {
+      costUsd += low;
+      costUsdHigh += high;
+      if (modelEstimated) costEstimated = true;
+    } else {
       unpricedTokens += tokens;
       unpricedModels.add(model);
     }
-    if (model !== '?') models.push({ model, value: tokens, costUsd: priced ? roundCents(cost) : null });
+    if (model !== '?') {
+      models.push({
+        model,
+        value: tokens,
+        costUsd: priced ? low : null,
+        ...(modelEstimated ? { costUsdHigh: high, costEstimated: true } : {})
+      });
+    }
   }
   models.sort((a, b) => b.value - a.value);
   return {
@@ -326,12 +503,14 @@ function summarizeDayRecord(day, record) {
     ioTokens: num(record.io),
     inputTokens: num(record.in),
     cachedInputTokens: num(record.ci),
-    costUsd: roundCents(costUsd),
+    costUsd,
+    ...(costEstimated ? { costUsdHigh, costEstimated: true } : {}),
     unpricedTokens,
     unpricedModels: [...unpricedModels],
     threads: num(record.s),
     models,
     projects: [],
+    estimated: record.estimated === true,
     archived: true
   };
 }
@@ -341,11 +520,13 @@ module.exports = {
   DAILY_STORE_VERSION,
   DAILY_STORE_MAX_DAYS,
   buildDayRecords,
-  createDayRecordBuilder,
-  mergeDayRecords,
+  ingestEntries,
+  mergeStores,
   normalizeStore,
+  parseTierKey,
   pruneStore,
   serializeStore,
+  sourceKeyOf,
   summarizeDayRecord,
   localIsoDate
 };

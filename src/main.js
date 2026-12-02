@@ -13,6 +13,14 @@ const { parseClaudeTranscriptLines } = require('./claude-token-activity');
 const { readAntigravityUsage, createAntigravityActivityReader } = require('./antigravity');
 const { isCredentialUsable, isRefreshTokenExpired, mergeRefreshedOAuth } = require('./claude-credentials');
 const { parseClaudeTimestamp, normalizeClaudeOfficialUsage, resolveClaudePlan } = require('./claude-usage');
+const { backfillFiles } = require('./history-backfill');
+const {
+  calibrate: calibrateCowork,
+  mergeIntoDays: mergeCoworkIntoDays,
+  normalizeStore: normalizeCoworkStore,
+  recordSample: recordCoworkSample,
+  surfacePoints
+} = require('./cowork-estimate');
 const { buildActivityWindows } = require('./activity-windows');
 const { buildWeeklyReport, fiveHourWindows } = require('./usage-recap');
 const pace = require('./mobile/usage-pace');
@@ -24,9 +32,10 @@ const {
   pricingInfo
 } = require('./model-pricing');
 const {
-  buildDayRecords,
-  createDayRecordBuilder,
-  mergeDayRecords,
+  ingestEntries,
+  mergeStores: mergeDailyStores,
+  DAILY_STORE_MAX_DAYS,
+  DAILY_STORE_VERSION,
   normalizeStore: normalizeDailyStore,
   pruneStore: pruneDailyStore,
   serializeStore: serializeDailyStore,
@@ -47,12 +56,15 @@ const {
   importCompressedCache
 } = require('./transcript-reader');
 const { loadPanelBridge, createPanelPresenter } = require('./panel-window');
+const { createMigrator: createLegacyMigrator } = require('./legacy-migration');
+const { normalizeUsage: normalizeCodexUsage } = require('./codex-usage');
 const {
   createAccessToken,
   createMobilePayload,
   createMobileServer,
   findPreferredLanAddress,
-  mobilePayloadSignature
+  mobilePayloadSignature,
+  foldPayloadModels
 } = require('./mobile-server');
 const {
   createCredentials: createCloudSyncCredentials,
@@ -96,36 +108,36 @@ function legacyInstanceRunning(legacyDir) {
   }
 }
 
+// 改名迁移（修复手册第 03 项，细节见 src/legacy-migration.js）：在 app ready 之前同步做。
+// 旧版还开着时只登记「待迁移」，运行中发现它退出了就重启一次自己来完成迁移。
+let legacyMigrationPending = false;
 function migrateLegacyUserData() {
-  const fsSync = require('fs');
   try {
-    const target = app.getPath('userData');
-    const legacy = path.join(app.getPath('appData'), LEGACY_USER_DATA_NAME);
-    if (path.resolve(target) === path.resolve(legacy)) return;
-    // 上一次已经逐项搬空、只剩空文件夹的，顺手删掉（rmdirSync 只删空目录）。
-    if (fsSync.existsSync(legacy) && fsSync.readdirSync(legacy).length === 0) {
-      fsSync.rmdirSync(legacy);
-      return;
-    }
-    if (!fsSync.existsSync(path.join(legacy, 'settings.json'))) return;
-    if (fsSync.existsSync(path.join(target, 'settings.json'))) return;
-    if (legacyInstanceRunning(legacy)) return;
-    if (!fsSync.existsSync(target)) {
-      fsSync.renameSync(legacy, target);
-    } else {
-      // 新目录已经被 Electron 先建出来了：逐项搬，新目录里已有的同名项保留。
-      for (const entry of fsSync.readdirSync(legacy)) {
-        if (entry.startsWith('Singleton')) continue;
-        const to = path.join(target, entry);
-        if (!fsSync.existsSync(to)) fsSync.renameSync(path.join(legacy, entry), to);
-      }
-      // 实测（2026-11-30）新目录总是先被 Electron 建出来，所以走的是这条路；搬空了就把旧文件夹删掉。
-      if (fsSync.readdirSync(legacy).length === 0) fsSync.rmdirSync(legacy);
-    }
-    migratedLegacyUserData = true;
+    const result = createLegacyMigrator().migrate({
+      targetDir: app.getPath('userData'),
+      legacyDir: path.join(app.getPath('appData'), LEGACY_USER_DATA_NAME),
+      isLegacyRunning: legacyInstanceRunning
+    });
+    legacyMigrationPending = result.status === 'pending';
+    if (result.status === 'done' && result.moved?.includes('settings.json')) migratedLegacyUserData = true;
+    if (result.status === 'done') console.info('[userData] migrated pre-3.0.0 data:', JSON.stringify({ moved: result.moved, merged: result.merged, skipped: result.skipped }));
   } catch (error) {
-    console.warn('[userData] could not move the pre-3.0.0 data folder:', error?.message || error);
+    // 迁移到一半出错：进度记在新目录的 .legacy-migration.json，旧目录原样留着，下次启动接着做。
+    console.warn('[userData] could not migrate the pre-3.0.0 data folder:', error?.message || error);
   }
+}
+
+function watchPendingLegacyMigration() {
+  if (!legacyMigrationPending) return;
+  const legacyDir = path.join(app.getPath('appData'), LEGACY_USER_DATA_NAME);
+  const timer = setInterval(() => {
+    if (legacyInstanceRunning(legacyDir)) return;
+    clearInterval(timer);
+    // 旧版已经退出：重启一次，在启动最早的时候完成迁移（这时还没读设置和存档）。
+    app.relaunch();
+    app.exit(0);
+  }, 60_000);
+  timer.unref?.();
 }
 
 if (process.env.CMM_USER_DATA_DIR) {
@@ -152,6 +164,13 @@ const CLAUDE_RADAR_HOME = 'https://claudecoderadar.com/';
 const CLAUDE_CREDS_PATH = path.join(os.homedir(), '.claude', '.credentials.json');
 const CLAUDE_KEYCHAIN_SERVICE = 'Claude Code-credentials';
 const CLAUDE_PROJECTS_DIR = path.join(os.homedir(), '.claude', 'projects');
+// Claude 桌面端的 Cowork（3.0.2 起统计）：每个任务在这里有自己的 .claude/projects，记录格式和 Claude Code 一样，
+// 路径是 <账号>/<组织>/local_<任务>/.claude/projects/<目录>/<会话>.jsonl。额度走同一个账号的官方接口，本来就算在里面。
+const COWORK_SESSIONS_DIR = path.join(os.homedir(), 'Library', 'Application Support', 'Claude', 'local-agent-mode-sessions');
+const COWORK_PROJECT_LABEL = 'Cowork';
+// Claude Code 续接、分叉会话时把旧记录原样抄进新文件（时间戳不变、sessionId 改成新的）。
+// 早于文件创建时间这么多的记录算抄来的：近 30 天里由 id 去重，存档里不归这个文件，原文件删了也不会重复计数。
+const CLAUDE_COPY_SLACK_MS = 5_000;
 const CODEX_SESSIONS_DIRS = [
   path.join(os.homedir(), '.codex', 'sessions'),
   path.join(os.homedir(), '.codex', 'archived_sessions')
@@ -205,6 +224,8 @@ const CLOUD_SYNC_PUSH_DELAY_MS = 1800;
 const CLOUD_SYNC_RETRY_MS = 5 * 60_000;
 // 内容没变时不重复上传；但至少每隔这么久上传一次，让手机知道 Mac 还在线（同时带上最新的曲线）。
 const CLOUD_SYNC_HEARTBEAT_MS = CLOUD_SYNC_RETRY_MS;
+// 云端一份快照的上限（cloud/sync-account-core.mjs 的 MAX_BODY_BYTES），留 8 KiB 余量。
+const CLOUD_SYNC_MAX_BODY_BYTES = 1024 * 1024 - 8 * 1024;
 
 const USAGE_REFRESH_MS = 120_000;
 const CLAUDE_USAGE_REFRESH_MS = 5 * 60_000;
@@ -945,7 +966,7 @@ function createSettingsWindow() {
     fullscreenable: false,
     minimizable: false,
     maximizable: false,
-    title: tr('settingsTitle'),
+    title: tr('settingsTitle', { name: app.getName() }),
     backgroundColor: '#f2f2f5',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -1007,7 +1028,11 @@ async function loadSettings() {
     settings = normalizeSettings(parsed);
     // 旧版本写出的设置文件是 644，启动时顺手收紧。
     fs.chmod(SETTINGS_PATH, 0o600).catch(() => {});
-  } catch {
+  } catch (error) {
+    // 文件在但读不懂：原样挪到一边留着（里面有配对标识），再用默认值，免得下一次保存把它盖掉。
+    if (error?.code !== 'ENOENT') {
+      await fs.rename(SETTINGS_PATH, `${SETTINGS_PATH}.unreadable-${Date.now()}`).catch(() => {});
+    }
     settings = normalizeSettings(defaultSettings);
   }
   syncStateWithSettings();
@@ -1025,18 +1050,26 @@ function applyAppearance() {
   nativeTheme.themeSource = settings.appearance || 'light';
 }
 
-async function saveSettings(nextSettings) {
+let settingsWrites = Promise.resolve();
+function enqueueSettingsWrite(task) {
+  const job = settingsWrites.then(task);
+  settingsWrites = job.catch(() => {});
+  return job;
+}
+function saveSettings(patch) {
+  return enqueueSettingsWrite(() => commitSettings(patch));
+}
+async function commitSettings(nextSettings) {
   const previous = settings;
-  settings = normalizeSettings({ ...settings, ...nextSettings });
-  // 设置页拿不到明文密钥，送回来的 providerSettings 里也没有；文件里的密钥字段只由 setExtraApiKey 改。
-  for (const id of API_KEY_PROVIDER_IDS) {
-    settings.providerSettings[id].apiKey = previous.providerSettings?.[id]?.apiKey || '';
+  const providerSettings = { ...previous.providerSettings };
+  for (const id of OPTIONAL_PROVIDER_IDS) {
+    const patch = nextSettings.providerSettings?.[id];
+    if (patch && typeof patch.enabled === 'boolean') providerSettings[id] = { ...providerSettings[id], enabled: patch.enabled };
   }
+  const next = normalizeSettings({ ...previous, ...nextSettings, providerSettings });
+  await writeSettingsFile(next);
+  settings = next;
   syncStateWithSettings();
-  await fs.mkdir(path.dirname(SETTINGS_PATH), { recursive: true });
-  // 设置里有手机访问密钥和第三方 API Key，只给当前用户读写。
-  await fs.writeFile(SETTINGS_PATH, `${JSON.stringify(settings, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
-  await fs.chmod(SETTINGS_PATH, 0o600).catch(() => {});
   if (previous.appearance !== settings.appearance) applyAppearance();
   if (previous.openAtLogin !== settings.openAtLogin) applySystemSettings();
   if (previous.hotkeyEnabled !== settings.hotkeyEnabled) applyPanelHotkey();
@@ -1060,7 +1093,7 @@ async function saveSettings(nextSettings) {
     refreshAllForRemote().catch(() => {});
   }
   if (previous.language !== settings.language && settingsWindow && !settingsWindow.isDestroyed()) {
-    settingsWindow.setTitle(tr('settingsTitle'));
+    settingsWindow.setTitle(tr('settingsTitle', { name: app.getName() }));
   }
   for (const id of OPTIONAL_PROVIDER_IDS) {
     const wasEnabled = Boolean(previous.providerSettings?.[id]?.enabled);
@@ -1568,7 +1601,14 @@ async function uploadCloudSyncSnapshot({ force = false } = {}) {
         generatedAt: Date.now(),
         heartbeatMs: CLOUD_SYNC_HEARTBEAT_MS
       };
-      const envelope = await encryptCloudSyncPayload(payload, credentials, payload.sync.generatedAt);
+      // 第 09 项：加密、编码后的整份请求体超过云端上限（1 MiB）时，先把每天排名靠后的型号折叠再试，
+      // 折叠的部分在手机上显示为「其他型号（已折叠）」，不会算成未知型号。还放不下就照常报错。
+      let envelope = await encryptCloudSyncPayload(payload, credentials, payload.sync.generatedAt);
+      for (const keep of [12, 6, 3]) {
+        if (Buffer.byteLength(JSON.stringify(envelope)) <= CLOUD_SYNC_MAX_BODY_BYTES) break;
+        const folded = foldPayloadModels(payload, keep);
+        envelope = await encryptCloudSyncPayload(folded, credentials, payload.sync.generatedAt);
+      }
       const { authToken } = await deriveCloudSyncMaterial(credentials);
       const response = await cloudSyncFetch(cloudSyncSnapshotUrl(serverUrl, credentials.accountId), {
         method: 'PUT',
@@ -1787,7 +1827,7 @@ function refreshUsage() {
       fetchJson(RESET_CREDITS_URL, { headers })
         .catch((error) => ({ error: requestErrorMessage(error, 'Codex') }))
     ]);
-    return normalizeUsage(usage, resetCredits);
+    return normalizeUsage(usage, resetCredits, state.usage?.data);
   }, {
     formatError: (error) => requestErrorMessage(error, 'Codex'),
     onSettled: () => {
@@ -1799,65 +1839,8 @@ function refreshUsage() {
   });
 }
 
-function normalizeUsage(raw, resetCredits) {
-  if (!raw?.rate_limit || typeof raw.rate_limit !== 'object') throw new Error(tr('errUsageResponseInvalid'));
-  const rateLimit = raw?.rate_limit || {};
-  const resetCreditSummary = resetCredits?.error
-    ? {
-        availableCount: raw?.rate_limit_reset_credits?.available_count ?? 0,
-        credits: [],
-        error: resetCredits.error
-      }
-    : {
-        availableCount: resetCredits?.available_count ?? raw?.rate_limit_reset_credits?.available_count ?? 0,
-        credits: Array.isArray(resetCredits?.credits)
-          ? resetCredits.credits.map((credit) => ({
-              status: credit.status,
-              title: credit.title,
-              expiresAt: credit.expires_at
-            }))
-          : [],
-        error: null
-      };
-
-  // Codex 已取消 5 小时限制的账号只返回一个周窗口（primary 位就是周），
-  // 所以按 limit_window_seconds 归类，不再按位置对号入座。
-  const windows = [rateLimit.primary_window, rateLimit.secondary_window].filter(Boolean);
-  let fiveHour = null;
-  let weekly = null;
-  for (const windowValue of windows) {
-    const span = Number(windowValue.limit_window_seconds) || 0;
-    if (span >= 86_400) weekly = weekly || windowValue;
-    else if (span > 0) fiveHour = fiveHour || windowValue;
-  }
-  if (!fiveHour && !weekly) {
-    [fiveHour, weekly] = [rateLimit.primary_window, rateLimit.secondary_window];
-  }
-
-  return {
-    planType: raw?.plan_type || null,
-    limitReached: Boolean(rateLimit.limit_reached),
-    primaryWindow: normalizeWindow(fiveHour),
-    secondaryWindow: normalizeWindow(weekly),
-    fiveHourUnlimited: !fiveHour && Boolean(weekly),
-    resetCredits: resetCreditSummary
-  };
-}
-
-function normalizeWindow(windowValue) {
-  if (!windowValue) return null;
-  const usedPercent = clamp(Math.round(Number(windowValue.used_percent ?? 0)), 0, 100);
-  const resetAfterSeconds = Number(windowValue.reset_after_seconds ?? 0);
-  const resetAt = Number(windowValue.reset_at ?? 0);
-  return {
-    usedPercent,
-    remainingPercent: clamp(100 - usedPercent, 0, 100),
-    resetAt: resetAt
-      ? resetAt * 1000
-      : resetAfterSeconds > 0
-        ? Date.now() + resetAfterSeconds * 1000
-        : null
-  };
+function normalizeUsage(raw, resetCredits, previous = null) {
+  return normalizeCodexUsage(raw, resetCredits, previous, { invalidMessage: tr('errUsageResponseInvalid') });
 }
 
 const readCodexFourResults = createCodexFourReader(fetchJson);
@@ -2270,8 +2253,64 @@ function refreshClaudeUsage() {
       recordUsageSample('claude');
       syncClaudeReconnectWatch();
       scheduleResetRefresh();
+      noteCoworkUsage().catch(() => {});
     }
   });
+}
+
+// ---- Cowork（云端）用量估算（3.0.2），算法见 src/cowork-estimate.js ----
+// 在云端跑的 Cowork 不在本机留日志：每次读到官方额度，记下 Cowork 占周额度的点数涨了多少，
+// 按本机 Claude Code「每个点多少 token / 美元」折算，作为「Cowork（云端·估算）」并进 Token 活动。
+const COWORK_ESTIMATE_PATH = path.join(app.getPath('userData'), 'cowork-estimate.json');
+let coworkEstimateStore = null;
+
+async function ensureCoworkEstimate() {
+  if (coworkEstimateStore) return coworkEstimateStore;
+  try {
+    coworkEstimateStore = normalizeCoworkStore(JSON.parse(await fs.readFile(COWORK_ESTIMATE_PATH, 'utf8')));
+  } catch {
+    coworkEstimateStore = normalizeCoworkStore(null);
+  }
+  return coworkEstimateStore;
+}
+
+async function noteCoworkUsage() {
+  const usage = state.claudeUsage?.status === 'ok' ? state.claudeUsage.data : null;
+  const breakdown = usage?.surfaceBreakdown;
+  const week = usage?.secondaryWindow;
+  if (!breakdown || !week || week.stale) return;
+  const points = surfacePoints(breakdown, week, 'cowork');
+  if (points === null) return;
+  const store = await ensureCoworkEstimate();
+  const local = state.claudeActivity?.data?.windows?.week;
+  const ratio = calibrateCowork({
+    localTokens: local?.tokens,
+    localCostUsd: local?.attribution?.costUsd,
+    claudeCodePoints: surfacePoints(breakdown, week, 'claude_code')
+  });
+  const windowStart = breakdown.windowStart || (week.resetAt ? week.resetAt - 7 * 24 * 60 * 60 * 1000 : null);
+  const result = recordCoworkSample(store, { windowStart, points, day: formatLocalIsoDate(new Date()), ratio });
+  if (!result.changed) return;
+  await writeFileAtomic(COWORK_ESTIMATE_PATH, `${JSON.stringify(store)}\n`).catch(() => {});
+  if (result.daysChanged && isProviderEnabled('claude', settings.providerSettings)) refreshClaudeActivity().catch(() => {});
+}
+
+// 把 Cowork 估算并进 Claude 的 Token 活动：近 30 天并进 days，更早的并进存档的 history.days。
+async function attachCoworkEstimate(activity) {
+  const store = await ensureCoworkEstimate();
+  if (!Object.keys(store.days).length) return activity;
+  const cutoffDay = formatLocalIsoDate(new Date(activityWindowStartTs()));
+  activity.days = mergeCoworkIntoDays(activity.days, store, { fromDay: cutoffDay });
+  if (activity.history && Array.isArray(activity.history.days)) {
+    const viewStart = new Date();
+    viewStart.setHours(0, 0, 0, 0);
+    viewStart.setDate(viewStart.getDate() - (HISTORY_VIEW_DAYS - 1));
+    activity.history.days = mergeCoworkIntoDays(activity.history.days, store, {
+      fromDay: formatLocalIsoDate(viewStart),
+      toDay: cutoffDay
+    });
+  }
+  return activity;
 }
 
 function claudeNeedsReconnect() {
@@ -2441,22 +2480,27 @@ async function collectClaudeEntriesNow() {
   // mtime 早于统计窗口起点的日志不可能含窗口内的记录（记录先产生、后写盘），不必每次启动都整份重读。
   const cutoffTs = activityWindowStartTs();
   const files = [];
-  for (const file of await findTranscriptFiles(CLAUDE_PROJECTS_DIR)) {
+  for (const file of await listClaudeTranscripts()) {
     try {
-      if ((await fs.stat(file)).mtimeMs >= cutoffTs) files.push(file);
+      const stat = await fs.stat(file);
+      if (stat.mtimeMs >= cutoffTs) files.push({ file, birthMs: claudeBirthMs(stat) });
     } catch {
       // 扫描和读取之间被删掉的文件直接跳过。
     }
   }
-  const fileSet = new Set(files);
+  const fileSet = new Set(files.map((item) => item.file));
   for (const cachedFile of claudeTranscriptCache.keys()) {
     if (!fileSet.has(cachedFile)) claudeTranscriptCache.delete(cachedFile);
   }
+  // 先读创建得早的文件：同一条记录出现在原会话和续接出来的新会话里时，算在原会话上。
+  files.sort((a, b) => a.birthMs - b.birthMs);
 
   const seen = new Set();
   const entries = [];
-  for (const file of files) {
-    for (const entry of await readClaudeTranscript(file)) {
+  for (const { file, birthMs } of files) {
+    const fileEntries = await readClaudeTranscript(file);
+    labelClaudeEntries(fileEntries, file, birthMs);
+    for (const entry of fileEntries) {
       if (entry.id) {
         if (seen.has(entry.id)) continue;
         seen.add(entry.id);
@@ -2467,19 +2511,81 @@ async function collectClaudeEntriesNow() {
   return entries;
 }
 
+function claudeBirthMs(stat) {
+  const birth = Number(stat?.birthtimeMs);
+  return Number.isFinite(birth) && birth > 0 ? birth : Number(stat?.mtimeMs) || 0;
+}
+
+function isCoworkTranscript(file) {
+  return file.startsWith(`${COWORK_SESSIONS_DIR}${path.sep}`);
+}
+
+// 给一个文件读出来的条目标上来源、会话和「是否抄来的」。整份都早于创建时间的（从备份恢复、整盘迁移过来的）不算抄来的。
+function labelClaudeEntries(fileEntries, file, birthMs) {
+  const source = `claude:${file.replace(/\.jsonl$/, '')}`;
+  const fallbackSessionId = transcriptBaseName(file);
+  const cowork = isCoworkTranscript(file);
+  const copiedBefore = birthMs - CLAUDE_COPY_SLACK_MS;
+  const hasOwn = fileEntries.some((entry) => !(entry.ts < copiedBefore));
+  for (const entry of fileEntries) {
+    entry.source = source;
+    if (!entry.sessionId) entry.sessionId = fallbackSessionId;
+    entry.copied = hasOwn && entry.ts < copiedBefore;
+    if (cowork) entry.cwd = COWORK_PROJECT_LABEL;
+  }
+  return fileEntries;
+}
+
+// Claude Code 的 ~/.claude/projects，加上 Cowork 各任务自己的 .claude/projects。
+async function listClaudeTranscripts({ strict = false } = {}) {
+  const files = await findTranscriptFiles(CLAUDE_PROJECTS_DIR, { strict });
+  for (const dir of await listCoworkProjectDirs({ strict })) {
+    files.push(...await findTranscriptFiles(dir, { strict }));
+  }
+  return files;
+}
+
+async function listCoworkProjectDirs({ strict = false } = {}) {
+  const dirs = [];
+  const readDirs = async (dir) => {
+    try {
+      return (await fs.readdir(dir, { withFileTypes: true })).filter((dirent) => dirent.isDirectory());
+    } catch (error) {
+      if (strict && error.code !== 'ENOENT') throw error;
+      return [];
+    }
+  };
+  for (const account of await readDirs(COWORK_SESSIONS_DIR)) {
+    if (account.name === 'skills-plugin') continue;
+    for (const org of await readDirs(path.join(COWORK_SESSIONS_DIR, account.name))) {
+      for (const task of await readDirs(path.join(COWORK_SESSIONS_DIR, account.name, org.name))) {
+        if (!task.name.startsWith('local_')) continue;
+        const projects = path.join(COWORK_SESSIONS_DIR, account.name, org.name, task.name, '.claude', 'projects');
+        try {
+          if ((await fs.stat(projects)).isDirectory()) dirs.push(projects);
+        } catch (error) {
+          if (strict && error.code !== 'ENOENT') throw error;
+        }
+      }
+    }
+  }
+  return dirs;
+}
+
 // compressed：连 Codex 压成 .jsonl.zst 的旧会话一起收（2.0.0 起；此前只收 .jsonl，近 30 天漏了八成多）。
-async function findTranscriptFiles(dir, { compressed = false } = {}) {
+async function findTranscriptFiles(dir, { compressed = false, strict = false } = {}) {
   const files = [];
   let dirents;
   try {
     dirents = await fs.readdir(dir, { withFileTypes: true });
-  } catch {
+  } catch (error) {
+    if (strict && error.code !== 'ENOENT') throw error;
     return files;
   }
   for (const dirent of dirents) {
     const full = path.join(dir, dirent.name);
     if (dirent.isDirectory()) {
-      files.push(...await findTranscriptFiles(full, { compressed }));
+      files.push(...await findTranscriptFiles(full, { compressed, strict }));
     } else if (dirent.isFile() && (dirent.name.endsWith('.jsonl') || (compressed && dirent.name.endsWith('.jsonl.zst')))) {
       files.push(full);
     }
@@ -2493,10 +2599,10 @@ function transcriptBaseName(file) {
 
 // 同一个会话可能同时有明文和压缩档（刚压完、或 archived_sessions 里另有一份）：按去掉后缀的文件名只取一份，
 // 明文优先（它可能还在追加），同类里先列出的目录优先。
-async function listCodexTranscripts() {
+async function listCodexTranscripts(strict = false) {
   const chosen = new Map();
   for (const dir of CODEX_SESSIONS_DIRS) {
-    for (const file of await findTranscriptFiles(dir, { compressed: true })) {
+    for (const file of await findTranscriptFiles(dir, { compressed: true, strict })) {
       const base = transcriptBaseName(file);
       const previous = chosen.get(base);
       if (!previous || (isCompressedTranscript(previous) && !isCompressedTranscript(file))) chosen.set(base, file);
@@ -2566,6 +2672,8 @@ async function collectCodexEntriesNow() {
     for (const entry of await readTranscriptFile(file, codexTranscriptCache, parseCodexRolloutLines, {
       retainFromTs: cutoffTs
     })) {
+      // 来源按文件名（去掉压缩后缀）：搬进 archived_sessions、压成 .zst 后还是同一个来源，存档里不会算两次。
+      entry.source = `codex:${fallbackSessionId}`;
       if (!entry.sessionId) entry.sessionId = fallbackSessionId;
       entries.push(entry);
     }
@@ -2583,7 +2691,7 @@ async function writeFileAtomic(file, contents) {
   atomicWriteSerial += 1;
   const temp = `${file}.${process.pid}-${atomicWriteSerial}.tmp`;
   try {
-    await fs.writeFile(temp, contents, 'utf8');
+    await fs.writeFile(temp, contents, { encoding: 'utf8', mode: 0o600 });
     await fs.rename(temp, file);
   } catch (error) {
     await fs.rm(temp, { force: true }).catch(() => {});
@@ -2627,7 +2735,10 @@ function invalidateCodexEntrySnapshot() {
 }
 
 function refreshClaudeActivity() {
-  return refreshStateSlice('claude-activity', 'claudeActivity', readClaudeActivity);
+  return refreshStateSlice('claude-activity', 'claudeActivity', readClaudeActivity, {
+    // 本机这一周的用量有了，Cowork 估算才有换算比例（第一次启动时额度往往比活动先读到）。
+    onSettled: () => { noteCoworkUsage().catch(() => {}); }
+  });
 }
 
 const ACTIVITY_WINDOW_DAYS = 30;
@@ -2643,7 +2754,7 @@ async function readClaudeActivity() {
   const entries = await collectClaudeEntries();
   if (!entries.length) throw new Error(tr('errNoLocalClaude'));
   const activity = await attachHistory('claude', buildLocalActivity(entries, 'claude_local', state.claudeUsage?.data), entries);
-  return attachRecap('claude', activity, entries, state.claudeUsage?.data);
+  return attachCoworkEstimate(attachRecap('claude', activity, entries, state.claudeUsage?.data));
 }
 
 // ---- Google Antigravity（2.1.0）：额度读本机语言服务，Token 活动读本机会话库，细节见 src/antigravity.js ----
@@ -2805,7 +2916,7 @@ function buildLocalActivity(entries, source, usage) {
       ioTokens: bucket.ioTokens,
       inputTokens: bucket.inputTokens,
       cachedInputTokens: bucket.cachedInputTokens,
-      costUsd: roundCents(bucket.costUsd),
+      costUsd: bucket.costUsd,
       // 没有官方价的型号不计入费用，单独列出 token 数，界面标「未定价」。
       unpricedTokens: bucket.unpricedTokens,
       unpricedModels: [...bucket.unpricedModels],
@@ -2815,7 +2926,7 @@ function buildLocalActivity(entries, source, usage) {
         .map(([model, totals]) => ({
           model,
           value: totals.tokens,
-          costUsd: totals.priced ? roundCents(totals.costUsd) : null
+          costUsd: totals.priced ? totals.costUsd : null
         })),
       projects: summarizeProjects(bucket.projects),
       hours: bucket.hours
@@ -2944,6 +3055,9 @@ const modelColorStore = createModelColorStore({
   writeFile: (file, contents) => writeFileAtomic(file, contents)
 });
 let dailyStoreSaveTimer = null;
+// 历史补扫（3.0.2）：启动后一会儿跑一遍，之后每 10 分钟最多一遍，只读新增、变动或上次没读成的文件。
+const HISTORY_RESCAN_MS = 10 * 60_000;
+const historyScanAt = new Map();
 const historyBackfill = { active: false, running: null, queued: new Set() };
 
 async function ensureDailyStore() {
@@ -2953,12 +3067,24 @@ async function ensureDailyStore() {
       let raw = null;
       try {
         raw = JSON.parse(await fs.readFile(DAILY_STORE_PATH, 'utf8'));
-      } catch {
-        // 第一次运行或文件损坏：从空开始，回填会补上。
+      } catch (error) {
+        if (error?.code !== 'ENOENT') {
+          // 读不了或不是 JSON：原样挪到一边留着，从空开始，补扫会从日志补回能补的部分。
+          await fs.rename(DAILY_STORE_PATH, `${DAILY_STORE_PATH}.unreadable-${Date.now()}`).catch(() => {});
+        }
+        raw = null;
+      }
+      if (raw && Number(raw.version) !== DAILY_STORE_VERSION) {
+        // 升级前的整份存档留一份（只在第一次升级时写）。
+        await fs.copyFile(DAILY_STORE_PATH, `${DAILY_STORE_PATH}.v${Number(raw.version) || 0}.bak`, require('fs').constants.COPYFILE_EXCL)
+          .catch(() => {});
       }
       dailyStore = pruneDailyStore(normalizeDailyStore(raw));
+      if (raw && Number(raw.version) !== DAILY_STORE_VERSION) queueDailyStoreSave(0);
       return dailyStore;
-    })();
+    })().finally(() => {
+      dailyStoreLoading = null;
+    });
   }
   return dailyStoreLoading;
 }
@@ -2979,55 +3105,33 @@ function flushDailyStoreSync() {
   if (!dailyStoreSaveTimer || !dailyStore) return;
   clearTimeout(dailyStoreSaveTimer);
   dailyStoreSaveTimer = null;
+  const fsSync = require('fs');
+  const temp = `${DAILY_STORE_PATH}.${process.pid}-exit.tmp`;
   try {
-    require('fs').writeFileSync(DAILY_STORE_PATH, serializeDailyStore(pruneDailyStore(dailyStore)), 'utf8');
+    fsSync.writeFileSync(temp, serializeDailyStore(pruneDailyStore(dailyStore)), { encoding: 'utf8', mode: 0o600 });
+    fsSync.renameSync(temp, DAILY_STORE_PATH);
   } catch {
     // 退出时写不进去就算了，下次启动会从日志重算窗口内的天。
+    try { fsSync.rmSync(temp, { force: true }); } catch {}
   }
 }
 
-// Antigravity 删除会话后，近 30 天里该模型仍留在 token-daily.json 中：
-// 把已存档但现扫日志里少了的用量补回近 30 天，7 日 / 30 日图就不会丢掉删掉会话的 Opus / GPT 模型。
+// 近 30 天里，存档比现扫多的天（源日志或会话已被删掉）用存档的数：
+// 3.0.2 起三家都这样（以前只有 Antigravity）。项目拆分和按小时分布仍用现扫的。
 function mergeArchivedDaysIntoActivity(activity, providerStore, cutoffDay) {
   if (!Array.isArray(activity?.days) || !providerStore?.days) return;
   const byDay = new Map(activity.days.map((day) => [day.day, day]));
   for (const [dayKey, record] of Object.entries(providerStore.days)) {
     if (dayKey < cutoffDay || !record || !(Number(record.t) > 0)) continue;
-    const archived = summarizeDayRecord(dayKey, record);
     const live = byDay.get(dayKey);
-    if (!live) {
-      byDay.set(dayKey, {
-        ...archived,
-        projects: [],
-        hours: new Array(24).fill(0)
-      });
-      continue;
-    }
-    const liveModelMap = new Map((live.models || []).map((item) => [item.model, item]));
-    const hasMissingOrLargerModel = (archived.models || []).some((item) => {
-      const current = liveModelMap.get(item.model);
-      return !current || Number(item.value || 0) > Number(current.value || 0);
+    if (live && Number(record.t) <= Number(live.tokens || 0)) continue;
+    const archived = summarizeDayRecord(dayKey, record);
+    byDay.set(dayKey, {
+      ...(live || {}),
+      ...archived,
+      projects: live?.projects || [],
+      hours: live?.hours || new Array(24).fill(0)
     });
-    if (!hasMissingOrLargerModel && Number(archived.tokens || 0) <= Number(live.tokens || 0)) continue;
-
-    // 保留现算出的项目拆分与按小时分布，同时用完整合并后的模型和汇总数值补齐。
-    const mergedModels = new Map(liveModelMap);
-    for (const item of archived.models || []) {
-      const current = mergedModels.get(item.model);
-      if (!current || Number(item.value || 0) > Number(current.value || 0)) {
-        mergedModels.set(item.model, item);
-      }
-    }
-    live.tokens = Math.max(Number(live.tokens || 0), Number(archived.tokens || 0));
-    live.value = Math.max(Number(live.value || 0), Number(archived.value || 0));
-    live.ioTokens = Math.max(Number(live.ioTokens || 0), Number(archived.ioTokens || 0));
-    live.inputTokens = Math.max(Number(live.inputTokens || 0), Number(archived.inputTokens || 0));
-    live.cachedInputTokens = Math.max(Number(live.cachedInputTokens || 0), Number(archived.cachedInputTokens || 0));
-    live.costUsd = Math.max(Number(live.costUsd || 0), Number(archived.costUsd || 0));
-    live.unpricedTokens = Math.max(Number(live.unpricedTokens || 0), Number(archived.unpricedTokens || 0));
-    live.unpricedModels = [...new Set([...(live.unpricedModels || []), ...(archived.unpricedModels || [])])];
-    live.threads = Math.max(Number(live.threads || 0), Number(archived.threads || 0));
-    live.models = [...mergedModels.values()].sort((a, b) => Number(b.value || 0) - Number(a.value || 0));
   }
   activity.days = [...byDay.values()].sort((a, b) => a.day.localeCompare(b.day));
 }
@@ -3037,13 +3141,11 @@ async function attachHistory(provider, activity, entries) {
   const store = await ensureDailyStore();
   const providerStore = store.providers[provider];
   const cutoffTs = activityWindowStartTs();
-  if (mergeDayRecords(providerStore, buildDayRecords(entries, { fromTs: cutoffTs }), { replace: providerStore.rebuild === true, provider })) {
-    queueDailyStoreSave();
-  }
+  // 抄来的记录（续接会话时复制的旧记录）不进存档，见 labelClaudeEntries。
+  const own = (entries || []).filter((entry) => !entry.copied);
+  if (ingestEntries(providerStore, own, { fromTs: cutoffTs, provider })) queueDailyStoreSave();
   const cutoffDay = formatLocalIsoDate(new Date(cutoffTs));
-  if (provider === 'antigravity') {
-    mergeArchivedDaysIntoActivity(activity, providerStore, cutoffDay);
-  }
+  mergeArchivedDaysIntoActivity(activity, providerStore, cutoffDay);
   const viewStart = new Date();
   viewStart.setHours(0, 0, 0, 0);
   viewStart.setDate(viewStart.getDate() - (HISTORY_VIEW_DAYS - 1));
@@ -3081,13 +3183,14 @@ function attachModelColors(activity, providerStore) {
 }
 
 function scheduleHistoryBackfill(provider) {
-  const providerStore = dailyStore?.providers?.[provider];
-  if (!providerStore || providerStore.backfilled) return;
+  if (!dailyStore?.providers?.[provider]) return;
+  const lastScan = historyScanAt.get(provider);
+  if (lastScan && Date.now() - lastScan < HISTORY_RESCAN_MS) return;
   if (historyBackfill.queued.has(provider) || historyBackfill.running === provider) return;
   historyBackfill.queued.add(provider);
   setTimeout(() => {
     runHistoryBackfills().catch(() => {});
-  }, HISTORY_BACKFILL_DELAY_MS).unref?.();
+  }, lastScan ? 0 : HISTORY_BACKFILL_DELAY_MS).unref?.();
 }
 
 async function runHistoryBackfills() {
@@ -3098,13 +3201,19 @@ async function runHistoryBackfills() {
       const provider = historyBackfill.queued.values().next().value;
       historyBackfill.queued.delete(provider);
       historyBackfill.running = provider;
+      historyScanAt.set(provider, Date.now());
+      let changed = false;
       try {
-        await backfillProviderHistory(provider);
+        changed = await backfillProviderHistory(provider);
       } catch {
-        // 回填失败不影响当前数据；下次启动再试。
+        if (dailyStore?.providers?.[provider]) {
+          dailyStore.providers[provider].backfilled = false;
+          queueDailyStoreSave(0);
+        }
       }
       historyBackfill.running = null;
-      // 回填完重建一次活动数据，界面马上看到更早的记录。
+      // 补进了更早的记录就重建一次活动数据，界面马上看到。
+      if (!changed) continue;
       if (provider === 'claude') refreshClaudeActivity().catch(() => {});
       else if (provider === 'antigravity') refreshAntigravityActivity().catch(() => {});
       else refreshTokenActivity().catch(() => {});
@@ -3123,49 +3232,75 @@ function codexRolloutStartTs(file) {
   return new Date(year, month - 1, day, hour, minute, second).getTime();
 }
 
+// 按来源文件补扫历史（3.0.2，修复手册第 04 项）：逐文件的规则在 src/history-backfill.js（有单测）。
+// 只补读新增、变动或上次没读成的文件；读失败的不记进度，这一轮标成「待补全」，下一轮再试。
+// 返回这一轮有没有补进新的用量。
 async function backfillProviderHistory(provider) {
   const store = await ensureDailyStore();
   const providerStore = store.providers[provider];
-  if (providerStore.backfilled) return;
   const cutoffTs = activityWindowStartTs();
+  const cutoffDay = formatLocalIsoDate(new Date(cutoffTs));
+  const oldest = new Date();
+  oldest.setHours(0, 0, 0, 0);
+  oldest.setDate(oldest.getDate() - DAILY_STORE_MAX_DAYS);
+  const options = { provider, fromTs: oldest.getTime() };
+  let complete = true;
+  let changed = false;
+  let progressed = false;
   if (provider === 'antigravity') {
-    // 会话库本身就是全部记录（不像 Claude Code 只留 30 天），窗口之前的一次读完。
-    const builder = createDayRecordBuilder();
-    for (const entry of await antigravityReader.collect()) {
-      if (entry.ts < cutoffTs) builder.add(entry);
+    // 会话库本身就是全部记录，读取器按文件签名缓存，没变的库不会重读。
+    const entries = await antigravityReader.collect({ onReadError: () => { complete = false; } });
+    changed = ingestEntries(providerStore, entries, options);
+  } else {
+    const isClaude = provider === 'claude';
+    let files;
+    let listComplete = true;
+    try {
+      files = isClaude ? await listClaudeTranscripts({ strict: true }) : await listCodexTranscripts(true);
+    } catch {
+      files = isClaude ? await listClaudeTranscripts() : await listCodexTranscripts();
+      listComplete = false;
     }
-    mergeDayRecords(providerStore, builder.finish(), { replace: providerStore.rebuild === true, provider });
-    providerStore.backfilled = true;
-    providerStore.rebuild = false;
+    const parser = isClaude ? parseClaudeTranscriptLines : parseCodexRolloutLines;
+    const sourceOf = (file) => (isClaude ? `claude:${file.replace(/\.jsonl$/, '')}` : `codex:${transcriptBaseName(file)}`);
+    const result = await backfillFiles(providerStore, files, {
+      cutoffDay,
+      ingest: options,
+      listComplete,
+      stat: (file) => fs.stat(file),
+      read: (file) => readTranscriptOnce(file, parser, { strict: true }),
+      sourceOf,
+      // 整个文件都在窗口内的，交给现扫：Codex 看文件名里的创建时间，Claude 看文件的创建时间。
+      inWindow: (file, info) => (isClaude ? claudeBirthMs(info) >= cutoffTs : (codexRolloutStartTs(file) ?? 0) >= cutoffTs),
+      prepare: (raw, file, info) => {
+        if (isClaude) labelClaudeEntries(raw, file, claudeBirthMs(info));
+        const seen = new Set();
+        const entries = [];
+        for (const entry of raw) {
+          if (entry.copied) continue;
+          if (entry.id) {
+            if (seen.has(entry.id)) continue;
+            seen.add(entry.id);
+          }
+          if (!isClaude) {
+            entry.source = sourceOf(file);
+            entry.sessionId ||= transcriptBaseName(file);
+          }
+          entries.push(entry);
+        }
+        return entries;
+      },
+      tick: () => new Promise((resolve) => setImmediate(resolve))
+    });
+    complete = result.complete;
+    changed = result.changed;
+    progressed = result.progressed;
+  }
+  if (providerStore.backfilled !== complete || changed || progressed) {
+    providerStore.backfilled = complete;
     queueDailyStoreSave(0);
-    return;
   }
-  const isClaude = provider === 'claude';
-  const files = isClaude ? await findTranscriptFiles(CLAUDE_PROJECTS_DIR) : await listCodexTranscripts();
-  const parser = isClaude ? parseClaudeTranscriptLines : parseCodexRolloutLines;
-  const builder = createDayRecordBuilder();
-  const seen = new Set();
-  for (const file of files) {
-    if (!isClaude) {
-      const startedAt = codexRolloutStartTs(file);
-      if (startedAt !== null && startedAt >= cutoffTs) continue;
-    }
-    const fallbackSessionId = transcriptBaseName(file);
-    for (const entry of await readTranscriptOnce(file, parser)) {
-      if (!(entry.ts < cutoffTs)) continue;
-      if (entry.id) {
-        if (seen.has(entry.id)) continue;
-        seen.add(entry.id);
-      }
-      if (!entry.sessionId) entry.sessionId = fallbackSessionId;
-      builder.add(entry);
-    }
-    await new Promise((resolve) => setImmediate(resolve));
-  }
-  mergeDayRecords(providerStore, builder.finish(), { replace: providerStore.rebuild === true, provider });
-  providerStore.backfilled = true;
-  providerStore.rebuild = false;
-  queueDailyStoreSave(0);
+  return changed;
 }
 
 // ---- 价格表自动更新（2.0.0，第 33 条） ----
@@ -3610,8 +3745,8 @@ function recordUsageSample(provider) {
   const now = Date.now();
   const sample = {
     t: now,
-    five: Number.isFinite(usage.primaryWindow?.usedPercent) ? usage.primaryWindow.usedPercent : null,
-    week: Number.isFinite(usage.secondaryWindow?.usedPercent) ? usage.secondaryWindow.usedPercent : null,
+    five: Number.isFinite(usage.primaryWindow?.usedPercent) && !usage.primaryWindow.stale ? usage.primaryWindow.usedPercent : null,
+    week: Number.isFinite(usage.secondaryWindow?.usedPercent) && !usage.secondaryWindow.stale ? usage.secondaryWindow.usedPercent : null,
     fiveReset: usage.primaryWindow?.resetAt || null,
     weekReset: usage.secondaryWindow?.resetAt || null,
     ...extraSampleValues(usage)
@@ -3717,6 +3852,8 @@ function checkUsageAlerts(provider, usage) {
   const thresholds = alertThresholdList();
   const active = alertsActive();
   for (const entry of pace.listWindows(usage, { provider, now })) {
+    // 沿用上次值的窗口（这次没读出来）不提醒。
+    if (entry.window?.stale) continue;
     const tracker = alertTracker(provider, entry.key);
     const used = Number(entry.window.usedPercent);
     if (!Number.isFinite(used)) continue;
@@ -4024,10 +4161,9 @@ async function deleteExtraKeychain(id) {
   }
 }
 
-async function writeSettingsFile() {
-  await fs.mkdir(path.dirname(SETTINGS_PATH), { recursive: true });
-  await fs.writeFile(SETTINGS_PATH, `${JSON.stringify(settings, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
-  await fs.chmod(SETTINGS_PATH, 0o600).catch(() => {});
+// 设置里有手机访问密钥，只给当前用户读写；先写临时文件再改名，写到一半退出也不会留下半截 JSON。
+async function writeSettingsFile(value = settings) {
+  await writeFileAtomic(SETTINGS_PATH, `${JSON.stringify(value, null, 2)}\n`);
 }
 
 // 启动时：旧版本存在设置文件里的明文密钥搬进钥匙串，搬成功才从文件里删；搬不动就先照旧用文件里的。
@@ -4210,8 +4346,9 @@ async function buildDiagnostics() {
   push('');
   push('Local logs:');
   try {
-    const claudeFiles = await findTranscriptFiles(CLAUDE_PROJECTS_DIR);
-    push(`  Claude transcripts: ${claudeFiles.length} files (${claudeTranscriptCache.size} cached)`);
+    const claudeFiles = await listClaudeTranscripts();
+    const coworkFiles = claudeFiles.filter((file) => isCoworkTranscript(file)).length;
+    push(`  Claude transcripts: ${claudeFiles.length} files, ${coworkFiles} from Cowork (${claudeTranscriptCache.size} cached)`);
   } catch (error) {
     push(`  Claude transcripts: ${error?.message || error}`);
   }
@@ -4973,6 +5110,7 @@ app.whenReady().then(async () => {
   await loadSettings();
   // 改名后第一次启动：开机启动项要按新的应用重新登记（旧的那项指向已经不在的 Codex Menu Meter.app）。
   if (migratedLegacyUserData && settings.openAtLogin) applySystemSettings();
+  watchPendingLegacyMigration();
   await loadExtraApiKeys();
   applyAppearance();
   await loadAlertState();
@@ -5143,6 +5281,7 @@ ipcMain.handle('claude:reconnect', async () => {
 ipcMain.handle('provider:set', (_event, provider) => selectProvider(provider, { source: 'manual' }));
 ipcMain.handle('settings:get', () => getSettingsSnapshot());
 ipcMain.handle('app:version', () => app.getVersion());
+ipcMain.handle('app:name', () => app.getName());
 ipcMain.handle('settings:update', (_event, nextSettings) => saveSettings(nextSettings));
 ipcMain.handle('alerts:test-webhook', async (_event, url) => {
   try {
@@ -5195,10 +5334,11 @@ ipcMain.handle('cloud-sync:open', async () => {
   return Boolean(info?.pairingUrl);
 });
 ipcMain.handle('cloud-sync:reset', () => resetCloudSyncPairing());
-ipcMain.handle('app:open-radar', () => shell.openExternal(state.provider === 'claude' ? CLAUDE_RADAR_HOME : RADAR_HOME));
+// 3.0.0 起雷达只有 GPT 有；Claude 的雷达站已改作他用，不再打开它（修复手册第 14 项的后续）。
+ipcMain.handle('app:open-radar', () => shell.openExternal(RADAR_HOME));
 ipcMain.handle('app:show-in-folder', () => shell.showItemInFolder(app.getPath('exe')));
 ipcMain.handle('app:quit', () => app.quit());
-ipcMain.handle('provider:set-key', (_event, id, key) => setExtraApiKey(id, key));
+ipcMain.handle('provider:set-key', (_event, id, key) => enqueueSettingsWrite(() => setExtraApiKey(id, key)));
 ipcMain.handle('update:check', async () => {
   await checkForUpdate({ force: true });
   return getSettingsSnapshot();

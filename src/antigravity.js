@@ -1043,18 +1043,19 @@ function createAntigravityActivityReader({
     return workspaces;
   }
 
-  async function listConversationFiles() {
+  async function listConversationFiles(onReadError) {
     const dir = path.join(root, 'conversations');
     try {
       return (await fs.readdir(dir)).filter((name) => /\.db$/.test(name)).map((name) => path.join(dir, name));
-    } catch {
+    } catch (error) {
+      if (error.code !== 'ENOENT') onReadError?.(error);
       return [];
     }
   }
 
   // sinceTs：最后改动早于它的会话里不会有更晚的记录（记录先产生、后写盘），不读。
-  async function collect({ sinceTs = 0 } = {}) {
-    const files = await listConversationFiles();
+  async function collect({ sinceTs = 0, onReadError } = {}) {
+    const files = await listConversationFiles(onReadError);
     if (!files.length) return [];
     const DatabaseSync = sqlite || loadSqlite();
     const workspaces = await readWorkspaces(DatabaseSync);
@@ -1068,7 +1069,8 @@ function createAntigravityActivityReader({
       let signature;
       try {
         signature = await fileSignature(file);
-      } catch {
+      } catch (error) {
+        onReadError?.(error);
         continue;
       }
       if (sinceTs && signature.mtimeMs < sinceTs) continue;
@@ -1083,7 +1085,8 @@ function createAntigravityActivityReader({
           ]));
           cached = { key: signature.key, cwd, entries: entriesFromRows(rows, steps, { sessionId, cwd, fallbackTs: signature.mtimeMs }) };
           conversationCache.set(file, cached);
-        } catch {
+        } catch (error) {
+          onReadError?.(error);
           // 复制时正好在写，或文件坏了：用上一次的结果，下一轮再读。
           if (!cached) continue;
         }

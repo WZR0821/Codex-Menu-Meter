@@ -393,3 +393,29 @@ test('formatting matches the panel: tokens, dollars, cache hit and points', () =
   assert.equal(CARDS.formatPoints(3.44), '≈3.4%');
   assert.equal(CARDS.formatPoints(23.6), '≈24%');
 });
+
+// 3.0.2：Claude 本周按入口拆分。Cowork 一行总是列出，其余入口有用量才列，按占周额度从多到少排。
+test('surface breakdown lists Cowork and active surfaces by share of the weekly limit', () => {
+  const html = CARDS.surfaceBreakdownHtml({
+    rows: [
+      { key: 'chat', label: 'Chats', sharePercent: 0, limitPercent: 0 },
+      { key: 'cowork', label: 'Cowork', sharePercent: 44, limitPercent: 6 },
+      { key: 'claude_code', label: 'Claude Code', sharePercent: 56, limitPercent: 7 },
+      { key: 'new_surface', label: 'Design <b>', sharePercent: 0.4, limitPercent: 0.2 }
+    ]
+  }, { lang: 'zh-CN' });
+  const keys = [...html.matchAll(/data-surface="([^"]+)"/g)].map((match) => match[1]);
+  assert.deepEqual(keys, ['claude_code', 'cowork', 'new_surface']);
+  assert.match(html, /各入口用量 · 本周/);
+  assert.match(html, /<b>6%<\/b>/);
+  assert.match(html, /占本周 44%/);
+  assert.match(html, /<b>&lt;1%<\/b>/);
+  assert.match(html, /Design &lt;b&gt;/);
+  assert.match(html, /data-detail="quota-activity"/);
+  // 本周还没用 Cowork：照样列出 0%。
+  const idle = CARDS.surfaceBreakdownHtml({ rows: [{ key: 'cowork', sharePercent: 0, limitPercent: 0 }] }, { lang: 'en-US' });
+  assert.match(idle, /Cowork/);
+  assert.match(idle, /By surface this week/);
+  assert.equal(CARDS.surfaceBreakdownHtml(null, { lang: 'zh-CN' }), '');
+  assert.equal(CARDS.surfaceBreakdownHtml({ rows: [{ key: 'chat', sharePercent: 0, limitPercent: 0 }] }, { lang: 'zh-CN' }), '');
+});

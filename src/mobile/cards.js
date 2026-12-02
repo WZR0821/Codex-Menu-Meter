@@ -81,6 +81,8 @@
     fiveWindowsNone: ['这天没有 5 小时窗口的记录', 'No 5-hour windows recorded this day', 'この日の 5 時間枠の記録なし'],
     fiveUnlimited: ['5 小时额度不限', 'No 5-hour limit', '5 時間枠は無制限'],
     modelUnknown: ['未知型号', 'unknown model', '不明なモデル'],
+    modelsFolded: ['其他型号（已折叠）', 'Other models (folded)', 'その他のモデル（折りたたみ）'],
+    modelCoworkEstimate: ['Cowork（云端·估算）', 'Cowork (cloud, est.)', 'Cowork（クラウド・推定）'],
     usedAmount: ['已使用 {v}', 'Used {v}', '使用済み {v}'],
     ioAmount: ['读写 {v}', 'I/O {v}', '読み書き {v}'],
     cacheHit: ['缓存命中率 {v}', 'Cache hit {v}', 'キャッシュヒット率 {v}'],
@@ -98,6 +100,8 @@
     ],
     historyPending: ['正在整理更早的本地记录，稍后补全', 'Still reading older local logs — this fills in shortly', '過去のローカル記録を集計中です。まもなく反映されます'],
     historyFrom: ['本地记录从 {date} 开始，更早的显示为空', 'Local records start on {date}; earlier bars are empty', 'ローカル記録は {date} から。それ以前は空欄です'],
+    historyEstimated: ['部分日子来自旧版汇总，现有日志补不全，数字可能偏少', 'Some days come from an older summary that current logs cannot fully rebuild, so they may read low', '一部の日は旧形式の集計で、今のログでは完全に復元できず少なめの可能性があります'],
+    costEstimatedNote: ['价格表新增了分档门槛，更早的部分记录只能给出费用范围', 'The price table gained new tiers, so some older records only have a cost range', '料金表に新しい段階が加わったため、一部の古い記録は費用の範囲のみ表示します'],
     attrTitle: ['额度去向 · 本周', 'Where this week went', '今週の使い道'],
     attrEstimate: ['估算', 'est.', '推定'],
     attrPerPoint: ['1% ≈ {usd} · {tokens}', '1% ≈ {usd} · {tokens}', '1% ≈ {usd} · {tokens}'],
@@ -110,7 +114,21 @@
     ],
     attrTooLittle: ['本周用量还太少，暂不估算', 'Too little usage this week to estimate', '今週はまだ推定できるほど使っていません'],
     attrUnpriced: ['本周用到的型号暂无公开价格，没法按费用折算', 'No public price for the models used this week, so no estimate', '今週使ったモデルは公開価格がないため推定できません'],
-    attrAria: ['本周各项目约占的周额度', 'Estimated share of the weekly quota by project', '今週の週間枠に占めるプロジェクト別の推定割合']
+    attrAria: ['本周各项目约占的周额度', 'Estimated share of the weekly quota by project', '今週の週間枠に占めるプロジェクト別の推定割合'],
+    surfTitle: ['各入口用量 · 本周', 'By surface this week', '今週の利用元別'],
+    surfOfficial: ['官方', 'official', '公式'],
+    surfHead: ['占周额度', 'of weekly limit', '週間枠に占める割合'],
+    surfShare: ['占本周 {v}', '{v} of week', '今週の {v}'],
+    surfNote: [
+      'Claude 官方按入口统计的本周用量（全部型号），包括在云端运行的 Cowork；本机日志里没有的用量只能在这里看到',
+      'Claude’s own count for this week across all models, including Cowork running in the cloud, which leaves no logs on your Mac',
+      'Claude 公式の今週の利用元別の集計（全モデル）。クラウドで動く Cowork など Mac にログが残らない分もここに出ます'
+    ],
+    surfAria: ['本周各入口占周额度的比例', 'Share of the weekly limit by surface', '利用元別の週間枠に占める割合'],
+    surfClaudeCode: ['Claude Code', 'Claude Code', 'Claude Code'],
+    surfChat: ['对话', 'Chats', 'チャット'],
+    surfCowork: ['Cowork', 'Cowork', 'Cowork'],
+    surfOther: ['其他', 'Other', 'その他']
   };
 
   const RANGE_LABEL_KEYS = { week: 'rangeWeek', month: 'rangeMonth', year: 'rangeYear', recap: 'rangeRecap' };
@@ -206,6 +224,14 @@
     if (number >= 100) return `$${Math.round(number)}`;
     if (number >= 10) return `$${number.toFixed(1)}`;
     return `$${number.toFixed(2)}`;
+  }
+
+  // 一段时间的费用：有算不准的分档时写成「下限-上限」（3.0.2）。
+  function formatCostRange(totals) {
+    const low = Number(totals?.costUsd) || 0;
+    const high = Number(totals?.costUsdHigh);
+    if (totals?.costEstimated && Number.isFinite(high) && formatUsd(high) !== formatUsd(low)) return `${formatUsd(low)}\u2013${formatUsd(high)}`;
+    return formatUsd(low);
   }
 
   function cacheHitPercent(cachedInputTokens, inputTokens) {
@@ -307,6 +333,11 @@
       inputTokens: nullableCount(source.inputTokens),
       cachedInputTokens: nullableCount(source.cachedInputTokens),
       costUsd: num(source.costUsd),
+      // 3.0.2：存档里档内出现了新价格门槛的天，费用是一个范围（costUsd 下限、costUsdHigh 上限）。
+      costUsdHigh: source.costEstimated ? Math.max(num(source.costUsd), num(source.costUsdHigh)) : num(source.costUsd),
+      costEstimated: Boolean(source.costEstimated),
+      // 3.0.2：来自旧版汇总、现有日志补不全的天，token 数可能偏少。
+      estimated: Boolean(source.estimated),
       unpricedTokens: num(source.unpricedTokens),
       unpricedModels: Array.isArray(source.unpricedModels) ? source.unpricedModels.map(String) : [],
       threads: num(source.threads),
@@ -347,6 +378,9 @@
       cachedInputTokens: 0,
       hasCacheMetrics: false,
       costUsd: 0,
+      costUsdHigh: 0,
+      costEstimated: false,
+      tokensEstimated: false,
       unpricedTokens: 0,
       threads: 0,
       activeDays: 0,
@@ -366,6 +400,9 @@
         totals.hasCacheMetrics = true;
       }
       totals.costUsd += day.costUsd;
+      totals.costUsdHigh += day.costUsdHigh ?? day.costUsd;
+      if (day.costEstimated) totals.costEstimated = true;
+      if (day.estimated) totals.tokensEstimated = true;
       totals.unpricedTokens += day.unpricedTokens;
       totals.threads += day.threads;
       if (day.tokens > 0) totals.activeDays += 1;
@@ -382,7 +419,9 @@
       ...totals,
       inputTokens: totals.hasCacheMetrics ? totals.inputTokens : null,
       cachedInputTokens: totals.hasCacheMetrics ? totals.cachedInputTokens : null,
+      // 只在最后四舍五入到分：每天先舍入再加，七天各 $0.004 会加成 $0.00（第 07 项）。
       costUsd: roundCents(totals.costUsd),
+      costUsdHigh: roundCents(totals.costUsdHigh),
       unpricedModels: [...unpricedModels],
       models: [...models.values()]
         .sort((left, right) => right.value - left.value || left.model.localeCompare(right.model))
@@ -606,6 +645,10 @@
 
   function modelLabel(name, lang) {
     if (!name || name === '?') return text(lang, 'modelUnknown');
+    // 快照太大时折叠的型号（mobile-server.js 的 FOLDED_MODELS_KEY），和真正没记型号的「未知型号」分开写。
+    if (name === 'glaudex:folded-models') return text(lang, 'modelsFolded');
+    // 在云端跑的 Cowork 按官方百分比折算的 token（3.0.2，src/cowork-estimate.js）。
+    if (name === 'glaudex:cowork-estimate') return text(lang, 'modelCoworkEstimate');
     return TOKEN_WEEK.formatModelName(name) || text(lang, 'modelUnknown');
   }
 
@@ -1012,9 +1055,11 @@
     const own = bucket.totals;
     const all = view.totals;
     const notes = [
-      text(lang, 'costRange', { bucket: name, bucketCost: formatUsd(own.costUsd), range: whole, rangeCost: formatUsd(all.costUsd) }),
+      text(lang, 'costRange', { bucket: name, bucketCost: formatCostRange(own), range: whole, rangeCost: formatCostRange(all) }),
       unpricedNote(all, lang),
       historyNote(view, lang),
+      all.tokensEstimated ? text(lang, 'historyEstimated') : '',
+      all.costEstimated ? text(lang, 'costEstimatedNote') : '',
       view.pricingAsOf ? text(lang, 'costHint', { date: shortDay(view.pricingAsOf) }) : ''
     ].filter(Boolean);
     return `
@@ -1120,6 +1165,55 @@
   `;
   }
 
+  // Claude 本周按入口拆分（3.0.2）：官方用量接口的 seven_day_breakdown。和「额度去向」一样跟着「明细」一起展开。
+  // Cowork 一行总是列出来（用户最关心它，即使是 0）；其余入口有用量才列。
+  const SURFACE_LABEL_KEYS = { claude_code: 'surfClaudeCode', chat: 'surfChat', cowork: 'surfCowork', other: 'surfOther' };
+
+  function surfaceLabel(lang, row) {
+    const key = SURFACE_LABEL_KEYS[row?.key];
+    return key ? text(lang, key) : String(row?.label || row?.key || '');
+  }
+
+  function formatPercent(value) {
+    if (!Number.isFinite(Number(value))) return '--';
+    const number = Number(value);
+    return `${number > 0 && number < 1 ? '<1' : Math.round(number)}%`;
+  }
+
+  function surfaceBreakdownHtml(breakdown, { lang } = {}) {
+    const all = Array.isArray(breakdown?.rows) ? breakdown.rows : [];
+    const rows = all.filter((row) => row.key === 'cowork' || Number(row.sharePercent) > 0 || Number(row.limitPercent) > 0);
+    if (!rows.length) return '';
+    rows.sort((a, b) => (Number(b.limitPercent) || 0) - (Number(a.limitPercent) || 0) || (Number(b.sharePercent) || 0) - (Number(a.sharePercent) || 0));
+    const items = rows.map((row) => {
+      const name = surfaceLabel(lang, row);
+      const share = Number(row.sharePercent);
+      const width = Number.isFinite(share) ? clamp(share, 0, 100) : 0;
+      const shareText = Number.isFinite(share) ? text(lang, 'surfShare', { v: formatPercent(share) }) : '';
+      return `<li class="attribution-row surface-row" data-surface="${escapeHtml(row.key)}" title="${escapeHtml(`${name} · ${text(lang, 'surfHead')} ${formatPercent(row.limitPercent)}${shareText ? ` · ${shareText}` : ''}`)}">
+          <span class="attribution-name">${escapeHtml(name)}</span>
+          <span class="attribution-bar" aria-hidden="true"><i style="width:${Math.max(width > 0 ? 1.5 : 0, width).toFixed(1)}%"></i></span>
+          <b>${escapeHtml(formatPercent(row.limitPercent))}</b>
+          <small>${escapeHtml(shareText)}</small>
+        </li>`;
+    });
+    return `
+    <details class="quota-activity quota-attribution quota-surfaces inline-details" data-detail="quota-activity">
+      <summary><span>${escapeHtml(text(lang, 'surfTitle'))}</span></summary>
+      <div class="disclosure-content">
+        <div class="attribution-head">
+          <span>${escapeHtml(text(lang, 'surfTitle'))}<em>${escapeHtml(text(lang, 'surfOfficial'))}</em></span>
+          <b>${escapeHtml(text(lang, 'surfHead'))}</b>
+        </div>
+        <ul class="attribution-rows" aria-label="${escapeHtml(text(lang, 'surfAria'))}">
+          ${items.join('')}
+        </ul>
+        <p class="attribution-note">${escapeHtml(text(lang, 'surfNote'))}</p>
+      </div>
+    </details>
+  `;
+  }
+
   return {
     LOCALES,
     RANGES,
@@ -1130,6 +1224,8 @@
     escapeHtml,
     formatTokens,
     formatUsd,
+    formatCostRange,
+    surfaceBreakdownHtml,
     formatCacheHit,
     cacheHitTone,
     isoDate,

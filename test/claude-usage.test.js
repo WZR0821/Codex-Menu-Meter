@@ -171,3 +171,38 @@ test('invalid percentages cannot turn into a full remaining quota', () => {
   assert.equal(fallback.primaryWindow.usedPercent, 30);
   assert.equal(normalizeClaudeOfficialUsage({ five_hour: { utilization: '0' } }).primaryWindow.remainingPercent, 100);
 });
+
+// 3.0.2：本周按入口拆分。Cowork 在云端跑时本机没有日志，只能从这里看到它用了多少周额度。
+test('本周按入口拆分从 seven_day_breakdown 读出来，Cowork 单独一行', () => {
+  const usage = normalizeClaudeOfficialUsage({
+    ...LIVE_USAGE,
+    seven_day_breakdown: {
+      as_of: '2026-12-02T14:24:46.359685+00:00',
+      window_started_at: '2026-12-02T12:00:00.335246+00:00',
+      rows: [
+        { key: 'claude_code', display_name: 'Claude Code', percent: 56, percent_of_limit: 7 },
+        { key: 'chat', display_name: 'Chats', percent: 0, percent_of_limit: 0 },
+        { key: 'cowork', display_name: 'Cowork', percent: 44, percent_of_limit: 6 },
+        { key: 'other', display_name: 'Other', percent: 0, percent_of_limit: 0 },
+        { key: 'cowork', display_name: 'dup', percent: 1, percent_of_limit: 1 },
+        { key: 'bad key!', percent: 1 },
+        { key: 'empty', percent: null, percent_of_limit: '' }
+      ]
+    }
+  });
+  const breakdown = usage.surfaceBreakdown;
+  assert.equal(breakdown.asOf, Date.parse('2026-12-02T14:24:46.359685+00:00'));
+  assert.equal(breakdown.windowStart, Date.parse('2026-12-02T12:00:00.335246+00:00'));
+  assert.deepEqual(breakdown.rows.map((row) => [row.key, row.label, row.sharePercent, row.limitPercent]), [
+    ['claude_code', 'Claude Code', 56, 7],
+    ['chat', 'Chats', 0, 0],
+    ['cowork', 'Cowork', 44, 6],
+    ['other', 'Other', 0, 0]
+  ]);
+});
+
+test('没有按入口拆分时 surfaceBreakdown 是 null', () => {
+  assert.equal(normalizeClaudeOfficialUsage(LIVE_USAGE).surfaceBreakdown, null);
+  assert.equal(normalizeClaudeOfficialUsage({ ...LIVE_USAGE, seven_day_breakdown: { rows: [] } }).surfaceBreakdown, null);
+  assert.equal(normalizeClaudeOfficialUsage({ ...LIVE_USAGE, seven_day_breakdown: { rows: 'x' } }).surfaceBreakdown, null);
+});

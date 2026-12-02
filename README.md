@@ -1,7 +1,7 @@
 # Glaudex
 
 > [!IMPORTANT]
-> **最新版 3.0.1 由 Claude Opus 5.5 完成；2.2.0 由 Gemini Neon + Claude Opus 5.5 完成。**
+> **最新版 3.0.2 由 Claude Opus 5.5 完成；2.2.0 由 Gemini Neon + Claude Opus 5.5 完成。**
 >
 > **3.0.0 起改名 Glaudex（原名 Codex Menu Meter）**：G 取自 GPT 和 Google，laude 取自 Claude，ex 取自 Codex。仓库地址也从 `WZR0821/Codex-Menu-Meter` 改成了 `WZR0821/Glaudex`，旧链接会自动跳转。
 
@@ -10,6 +10,13 @@
 Glaudex 是一款 macOS 菜单栏小工具：查看 GPT（Codex）、Claude Code 与 Google（Antigravity）的剩余额度、重置时间和本地 Token 活动，以及 GPT 的模型雷达，支持 Touch Bar、手机查看和加密云同步。还可按需启用 Kimi / GLM Coding Plan 额度查询；Qwen 在当前版本中仅提供说明入口。
 
 > [!TIP]
+> **3.0.2 的变化（维护版本）：**
+> - **Claude Cowork 的用量计入统计**：本机跑的 Cowork 会话和 Claude Code 一起算；在云端跑的 Cowork 本机没有记录，额度「明细」里加了官方的「各入口用量」（Cowork 占周额度多少），并按它折算成「Cowork（云端·估算）」画进 Token 活动，让直方图和额度对得上；续接会话时抄过来的旧记录不再重复计数。
+> - **设置里的旧叫法改掉了**：开机启动和退出写 Glaudex，跟随前台应用写 GPT / Claude / Google，「打开 GPT 雷达」不再打开已停用的 Claude 雷达站。
+> - **历史统计更稳**：每日存档改成按会话来源记账，日志删掉了已统计的用量照样保留，新会话正常累加；Glaudex 关着那些天的日志下次打开会补进来。升级时旧存档自动转换并留备份。
+> - **额度读不到时不再当成 0%**：沿用上一次的值并注明时间，不拿它记曲线和发提醒；费用不再提前四舍五入；连续改设置不会互相改回，保存失败可以点一下重试。
+> - **界面**：额度「明细」入口常显；30 天格子并列的天同一档、最多的一天一定最深，月初标出月份，可以只用键盘选日期；小屏手机上额度曲线收成一个按钮；GPT 重置页标明数据来自 Codex 官方用量，第三方雷达链接放到雷达页。
+>
 > **3.0.1 的变化：**
 > - **每个型号一个固定的颜色**：各家最强的型号用这一家的代表色（GPT 蓝、Claude 橙、Google 绿），同一家的其他型号用这一家颜色的深浅。颜色分好就不再变，同一个型号在 GPT、Claude、Google 三个面板里、每次刷新都是同一个颜色，型号之间也不重复。
 > - **7 天直方图的柱子**：每一段改成小圆角，段与段之间稍微拉开。
@@ -21,7 +28,7 @@ Glaudex 是一款 macOS 菜单栏小工具：查看 GPT（Codex）、Claude Code
 
 | 平台 | 当前版本 | 开发者 | 许可 |
 |---|---|---|---|
-| macOS（Intel / Apple Silicon） | 3.0.1 | Jerry Wong | [MIT](LICENSE) |
+| macOS（Intel / Apple Silicon） | 3.0.2 | Jerry Wong | [MIT](LICENSE) |
 
 ## 主要功能
 
@@ -72,13 +79,13 @@ Glaudex 是一款 macOS 菜单栏小工具：查看 GPT（Codex）、Claude Code
 - **Codex 用量**：读取本机 `~/.codex/auth.json` 的登录凭证，只读请求 `chatgpt.com/backend-api/wham/usage` 与 `wham/rate-limit-reset-credits`。窗口按 `limit_window_seconds` 归类；只返回周窗口时，5 小时卡显示「无限制 ∞」。
 - **Codex Token 活动**：离线统计 `~/.codex/sessions` 与 `~/.codex/archived_sessions` 里的 `token_count` 事件（覆盖 CLI / VS Code / 桌面版），排除子代理日志中继承的父任务历史。Codex 压缩成 `.jsonl.zst` 的闲置会话也会读取（分块边读边解压，解析结果缓存在本机）。
 - **Claude 用量**：读取 Claude Code CLI 的登录凭证（钥匙串 `Claude Code-credentials` 或 `~/.claude/.credentials.json`），请求 `api.anthropic.com/api/oauth/usage`。令牌临近过期或返回 401 时刷新一次，并把新令牌写回原来的凭证来源。官方请求失败时保留上一次结果并显示错误，不用本地记录推算额度。
-- **Claude Token 活动**：离线统计 `~/.claude/projects` 里的会话记录。
+- **Claude Token 活动**：离线统计 `~/.claude/projects` 里的会话记录，以及 Claude 桌面端 Cowork 模式的会话记录（`~/Library/Application Support/Claude/local-agent-mode-sessions/` 下各会话的 `.claude/projects`，3.0.2 起）。续接会话时 Claude 抄进新文件的旧记录不重复计数。
 - **Google（Antigravity）额度**：
   - Antigravity 运行时会在本机起一个语言服务，并把端口和本机鉴权令牌写在 `~/.gemini/antigravity/daemon/` 里。应用读这个文件，向 `127.0.0.1` 上的这个服务请求额度汇总（`RetrieveUserQuotaSummary`）和套餐名（`GetUserStatus`）。
   - Antigravity 没开、或本机服务读不到时（2.2.0 起）：读取 Antigravity 存在 macOS 钥匙串里的登录信息（服务名 `gemini`、账户 `antigravity`），向 `oauth2.googleapis.com` 换一个短期访问令牌，再只读请求 `daily-cloudcode-pa.googleapis.com` 的 `v1internal:retrieveUserQuotaSummary`（额度）和 `v1internal:loadCodeAssist`（套餐名）。换令牌用的客户端标识是运行时从本机安装的 Antigravity 程序里读出来的，源码里不含任何密钥。
   - 所有令牌只在内存里使用，不写进任何文件，也不改动 Antigravity 的钥匙串条目；返回内容里的账号邮箱和姓名既不使用也不保存。两条路都读不到时提示「Antigravity 没在运行」，面板保留上一次读到的额度。
 - **Google（Antigravity）Token 活动**：离线读取 `~/.gemini/antigravity/conversations` 里的会话库（SQLite，先复制到临时目录再读，不改动原文件），按每次回复去重，统计输入、缓存读写和输出。在 Antigravity 里用的 Claude / GPT 型号一起统计，有公开价格的照常折算；Gemini 型号目前不在价格表里，费用显示「未定价」，缓存命中率也不分色。
-- **按天存档**：近 30 天每次刷新都从日志重新统计；更早的日子从本机 `token-daily.json` 读取（最多保留 800 天），等价费用按当前价格表重新计算。存档按型号分别保留：日志里某个型号的记录被删掉（例如在 Antigravity 里删掉或重来一段对话），当天存档里的这部分不会被别的型号覆盖。
+- **按天存档**：近 30 天每次刷新都从日志重新统计；更早的日子从本机 `token-daily.json` 读取（最多保留 800 天），等价费用按当前价格表重新计算。3.0.2 起存档按会话来源分别记账：某个日志被删掉，当天已经统计的用量照样保留，别的会话照常累加；读过哪些日志也记在存档里，迟到的旧日志下次补进来。
 - **型号配色**：每个型号分到的颜色记在本机 `model-colors.json`，只有型号名和颜色编号，不含用量。
 - **雷达**（只有 GPT）：智力页读 `codexradar.com/data/codex-four-task-results.json`（四题众测正式分榜，满分 150），额度页读 `codexradar.com/current.json`。界面保留来源标注。Claude 的雷达站已停更，3.0.0 起不再请求。
 - **重置页**：GPT 的重置卡来自 `wham/rate-limit-reset-credits`，Claude 的来自官方用量接口；Google 的重置卡接口还没开放，先显示「暂未开放」。各额度窗口的重置时刻和用量页是同一份数据。
@@ -165,6 +172,7 @@ npm run qa:cloud
 
 ## 版本记录
 
+- **3.0.2**：维护版本，按 3.0.1 的审查修复手册修了 14 处：Claude Cowork 的用量计入统计；每日存档改成按会话来源记账（删掉的日志用量保留、新会话正常累加、迟到的旧日志能补进来，升级时自动转换并留备份）；从 Codex Menu Meter 迁移可以中断后继续；额度百分比读不到时不再当成 0%；费用显示前不再四舍五入，分档计价改了价格后历史照新价重算；连续改设置不再互相改回、保存失败可重试；手机快照保留全部型号名、小屏额度曲线收成按钮；30 天格子并列排名、标月份、可键盘操作；额度「明细」入口常显；GPT 重置页标官方来源。[发布记录](docs/RELEASE-3.0.2.md)
 - **3.0.1**：7 天直方图按「家族色系」配色：各家最强的型号用代表色，其他型号用这一家颜色的深浅，每个型号的颜色分好就不再变，三个面板里同一型号同色、型号之间不重复；柱子每段改成小圆角、段间稍微拉开；Google 重置页最上面改成重置卡（接口还没开放，写「暂未开放」），去掉 AI 点数。[发布记录](docs/RELEASE-3.0.1.md)
 - **3.0.0**：**改名 Glaudex**（原名 Codex Menu Meter，仓库也改名为 `WZR0821/Glaudex`），升级时自动搬运旧数据目录；页签改成「用量 / 重置 / 雷达」，重置页 GPT、Claude、Google 都有（Google 显示四个额度窗口的重置时间和 AI 点数），雷达只剩 GPT；7 天直方图每个型号一种颜色、图例写全名不截断、去掉「其他」，各家最强型号用代表色；30 天格子按排名分五档深浅；额度曲线图例移到右边、折线图变窄。手机页面同步改了前三项。[发布记录](docs/RELEASE-3.0.0.md)
 - **2.2.0**：**Google Antigravity 支持加强**（由 Gemini Neon + Claude Opus 5.5 完成）：Antigravity 关着也能在后台读额度；额度卡在 Antigravity 和 GPT/Claude 两组之间一键切换（Claude 的一周卡同样可切到 Fable），切换后明细和额度去向只算对应型号；Antigravity 里用的 Claude / GPT 型号计入 Token 活动，删掉或重来的对话不再抹掉当天存档；Touch Bar 改为三栏；额度曲线最多四条线、不再断断续续，按小时分布标出两组的 5 小时窗口。发布前修了手机页面切换按钮点了报错、切到 Fable 后额度去向算错等多处问题。[发布记录](docs/RELEASE-2.2.0.md)

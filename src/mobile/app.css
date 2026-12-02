@@ -446,6 +446,9 @@ body[data-radar="off"][data-reset="off"] .view-switch { display: none; }
   font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
+/* 各入口用量（3.0.2）：最后一列是「占本周 71%」，单独放宽、不换行 */
+.surface-row { grid-template-columns: minmax(0, 1fr) minmax(40px, 26%) 40px 84px; }
+.surface-row > small { white-space: nowrap; text-align: right; }
 .attribution-name { overflow: hidden; color: var(--label); text-overflow: ellipsis; white-space: nowrap; }
 .attribution-bar { height: 5px; overflow: hidden; background: var(--fill); border-radius: 999px; }
 /* 额度去向说的是一周额度，条用一周卡的蓝色 */
@@ -457,6 +460,7 @@ body[data-radar="off"][data-reset="off"] .view-switch { display: none; }
 .attribution-note { color: var(--label-3); font-size: 12px; line-height: 1.4; }
 @media (max-width: 350px) {
   .attribution-row { grid-template-columns: minmax(0, 1fr) 40px 44px 44px; gap: 6px; }
+  .surface-row { grid-template-columns: minmax(0, 1fr) 36px 38px 76px; }
 }
 
 /* 专项周限额（例如 Fable）：两张卡下面的一行，名称、重置时间、百分比在上，进度条在下 */
@@ -1694,3 +1698,18 @@ body.service-alert[data-view="usage"] footer { display: none; }
   .token-range::before { background: var(--thumb); }
   .line-area { fill: rgba(var(--accent-rgb), 0.16); }
 }
+
+.pace-disclosure:not([hidden]) {
+  width: 100%; display: flex; align-items: center; gap: 8px;
+  min-height: 40px; margin-top: var(--gap); padding: 8px var(--card-pad-x); border: 0;
+  border-radius: var(--radius); font: inherit; color: inherit; text-align: left;
+  background: var(--card); box-shadow: var(--card-shadow);
+}
+.pace-disclosure .pace-disclosure-title { flex: none; font-size: 13px; font-weight: 600; }
+.pace-disclosure small {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 12px; color: var(--label-2);
+}
+.pace-disclosure::after { content: ""; flex: none; width: 6px; height: 6px; margin: -3px 2px 0 auto; border-right: 1.6px solid currentColor; border-bottom: 1.6px solid currentColor; opacity: 0.55; transform: rotate(45deg); transition: transform 180ms ease, margin 180ms ease; }
+.pace-disclosure[aria-expanded="true"]::after { margin-top: 3px; transform: rotate(-135deg); }
+.pace-disclosure:focus-visible { outline: 2px solid var(--accent, #0a84ff); outline-offset: 2px; }
