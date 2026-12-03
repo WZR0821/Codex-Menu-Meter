@@ -85,6 +85,8 @@
     modelCoworkEstimate: ['Cowork（云端·估算）', 'Cowork (cloud, est.)', 'Cowork（クラウド・推定）'],
     modelCoworkFable: ['Cowork · Fable（云端·估算）', 'Cowork · Fable (cloud, est.)', 'Cowork · Fable（クラウド・推定）'],
     modelCoworkOpus: ['Cowork · Opus（云端·估算）', 'Cowork · Opus (cloud, est.)', 'Cowork · Opus（クラウド・推定）'],
+    // 3.0.4：图例竖排在右边时，Cowork 分两行写，第二行是这句小字
+    coworkLegendNote: ['云端·估算', 'cloud, est.', 'クラウド・推定'],
     usedAmount: ['已使用 {v}', 'Used {v}', '使用済み {v}'],
     ioAmount: ['读写 {v}', 'I/O {v}', '読み書き {v}'],
     cacheHit: ['缓存命中率 {v}', 'Cache hit {v}', 'キャッシュヒット率 {v}'],
@@ -141,6 +143,8 @@
       root: 'token-week',
       legend: 'token-week-legend',
       key: 'token-week-key',
+      keyText: 'token-week-key-text',
+      keyNote: 'token-week-key-note',
       dot: 'token-series-dot',
       plot: 'token-week-plot',
       col: 'token-week-col',
@@ -156,6 +160,8 @@
       root: 'week-chart',
       legend: 'week-legend',
       key: 'week-key',
+      keyText: 'week-key-text',
+      keyNote: 'week-key-note',
       dot: 'series-dot',
       plot: 'week-plot',
       col: 'week-col',
@@ -651,6 +657,20 @@
     'glaudex:cowork-estimate:opus': 'modelCoworkOpus'
   };
 
+  // 图例里的写法（3.0.4）：Cowork 拆成型号名和一行小字「云端·估算」，图例竖排在柱区右边时不至于太宽；
+  // 其他型号照 modelLabel。悬停提示、明细里仍写 modelLabel 的整句。
+  const COWORK_LEGEND_MAIN = {
+    'glaudex:cowork-estimate': 'Cowork',
+    'glaudex:cowork-estimate:fable': 'Cowork · Fable',
+    'glaudex:cowork-estimate:opus': 'Cowork · Opus'
+  };
+
+  function legendParts(name, lang) {
+    const main = COWORK_LEGEND_MAIN[name];
+    if (main) return { main, note: text(lang, 'coworkLegendNote') };
+    return { main: modelLabel(name, lang), note: '' };
+  }
+
   function modelLabel(name, lang) {
     if (!name || name === '?') return text(lang, 'modelUnknown');
     // 快照太大时折叠的型号（mobile-server.js 的 FOLDED_MODELS_KEY），和真正没记型号的「未知型号」分开写。
@@ -767,16 +787,17 @@
     const heights = TOKEN_WEEK.barHeights(rows);
     const found = rows.findIndex((row) => row.bucket.key === selectedKey);
     const selectedIndex = found >= 0 ? found : rows.length - 1;
-    // 3.0.0：每个型号都列出来、写全名，放不下就换行（不再截断，也没有「其他」）；没记型号的用量写「未知型号」。
+    // 3.0.0：每个型号都列出来、写全名（不再截断，也没有「其他」）；没记型号的用量写「未知型号」。
+    // 3.0.4：图例竖排在柱区右边（和额度曲线一样），一个名字太长就在自己那一格里折行。
     const legend = [
-      ...colors.named.map((name) => ({ slot: colors.slots.get(name), label: modelLabel(name, lang) })),
-      ...(colors.hasOther ? [{ slot: 'other', label: text(lang, 'modelUnknown') }] : [])
+      ...colors.named.map((name) => ({ slot: colors.slots.get(name), label: modelLabel(name, lang), ...legendParts(name, lang) })),
+      ...(colors.hasOther ? [{ slot: 'other', label: text(lang, 'modelUnknown'), main: text(lang, 'modelUnknown'), note: '' }] : [])
     ];
     const interactive = names.tag === 'button' ? 'type="button"' : 'tabindex="0" role="button"';
     return `
     <div class="${names.root}" role="group" aria-label="${escapeHtml(text(lang, 'chartAriaWeek'))}">
       <div class="${names.legend}">
-        ${legend.map((item) => `<span class="${names.key}" title="${escapeHtml(item.label)}"><i class="${names.dot} series-${item.slot}" aria-hidden="true"></i><span>${escapeHtml(item.label)}</span></span>`).join('')}
+        ${legend.map((item) => `<span class="${names.key}" title="${escapeHtml(item.label)}"><i class="${names.dot} series-${item.slot}" aria-hidden="true"></i><span class="${names.keyText}">${escapeHtml(item.main)}${item.note ? ` <small class="${names.keyNote}">${escapeHtml(item.note)}</small>` : ''}</span></span>`).join('')}
       </div>
       <div class="${names.plot}" style="${names.colsVar}:${rows.length}">
         ${rows.map((row, index) => {

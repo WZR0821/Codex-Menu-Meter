@@ -446,3 +446,26 @@ test('the 30-day view colours each model exactly like the 7-day bars (3.0.3)', (
   assert.equal(CARDS.modelLabel('glaudex:cowork-estimate:fable', 'zh-CN'), 'Cowork · Fable（云端·估算）');
   assert.equal(CARDS.modelLabel('glaudex:cowork-estimate:opus', 'en-US'), 'Cowork · Opus (cloud, est.)');
 });
+
+test('the 7-day legend writes Cowork on two lines and keeps the full name as its tooltip (3.0.4)', () => {
+  const activity = {
+    days: [
+      { day: '2026-12-02', tokens: 300, models: [{ model: 'claude-opus-5-5', value: 200 }, { model: 'glaudex:cowork-estimate:fable', value: 100 }] }
+    ],
+    modelColors: {
+      'claude-opus-5-5': { family: 'claude', shade: 0 },
+      'glaudex:cowork-estimate:fable': { family: 'misc', shade: 0 }
+    }
+  };
+  const now = new Date('2026-12-03T10:00:00');
+  const view = CARDS.buildView('week', activity, { now });
+  for (const [skin, prefix] of [['desktop', 'token-week'], ['mobile', 'week']]) {
+    const html = CARDS.chartHtml(view, { lang: 'zh-CN', skin });
+    const legend = html.slice(html.indexOf(`class="${prefix}-legend"`), html.indexOf(`class="${prefix}-plot"`));
+    assert.match(legend, new RegExp(`title="Cowork · Fable（云端·估算）"><i class="[^"]*series-misc-0"[^>]*></i><span class="${prefix}-key-text">Cowork · Fable <small class="${prefix}-key-note">云端·估算</small></span>`));
+    // 其他型号照旧一行、没有小字
+    assert.match(legend, new RegExp(`<span class="${prefix}-key-text">Opus 5.5</span>`));
+  }
+  const en = CARDS.chartHtml(view, { lang: 'en-US' });
+  assert.match(en, /Cowork · Fable <small class="token-week-key-note">cloud, est\.<\/small>/);
+});

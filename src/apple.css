@@ -1347,6 +1347,36 @@ body.apple-theme .token-series-dot {
   border-radius: 50%;
   background: var(--series-color);
 }
+/* 3.0.4（用户：「直方图区域太小，一大半还被图例占住了……略微调高区域，然后跟下面的折线一样，把图例放到右边」）：
+   - 格子区上下各多留 10px，这一格高 20px。30 天格子在里面居中；7 天、1 年、周报跟着这一格变高，切换时仍然不变高。
+   - 7 天的图例竖排在柱区右边，和额度曲线一样；图例这一栏固定 96px（左边缘和额度曲线的图例大致对齐，各平台柱区一样宽），
+     名字太长就在自己那一项里折行，Cowork 的「云端·估算」写成第二行小字。
+   1 年折线上面那行是说明和最高值，不是图例，照旧在上面。 */
+body.apple-theme .token-range-stage > .token-heatmap-wrap { padding: 10px 0; }
+body.apple-theme .token-week:not(.is-line) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 96px;
+  grid-template-rows: minmax(0, 1fr);
+  column-gap: 12px;
+}
+/* 柱区变窄了：两边少收一点、列间不留空（柱子本身只占列宽的六成），日期「11/27」才放得下 */
+body.apple-theme .token-week:not(.is-line) > .token-week-plot { grid-area: 1 / 1; column-gap: 0; padding: 0 2px 0 6px; }
+body.apple-theme .token-week:not(.is-line) > .token-week-legend {
+  grid-area: 1 / 2;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  margin: 2px 0 0;
+  overflow: hidden;
+}
+body.apple-theme .token-week:not(.is-line) .token-week-key { align-items: flex-start; max-width: 100%; white-space: normal; }
+body.apple-theme .token-week:not(.is-line) .token-series-dot { margin-top: 3px; }
+body.apple-theme .token-week-key-text { min-width: 0; overflow-wrap: anywhere; }
+body.apple-theme .token-week-key-note { font-size: 10px; color: var(--a-label-3); }
+body.apple-theme .token-week:not(.is-line) .token-week-key-note { display: block; line-height: 13px; }
 body.apple-theme .token-week-plot {
   display: grid;
   flex: 1 1 0;

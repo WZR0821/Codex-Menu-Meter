@@ -226,6 +226,32 @@ app.whenReady().then(async () => {
       throw new Error(`unlimited 5h placeholder missing: ${JSON.stringify(trend)}`);
     }
   }
+  // 3.0.4：7 天视图的图例竖排在柱区右边，左边缘和额度曲线的图例对齐；日期不能挤在一起、不能被截断。
+  if (tab === 'usage' && tokenRange === 'week') {
+    const week = await window.webContents.executeJavaScript(`(() => {
+      const chart = document.querySelector('.token-range-stage .token-week:not(.is-line)');
+      if (!chart) return { missing: true };
+      const legend = chart.querySelector('.token-week-legend').getBoundingClientRect();
+      const plot = chart.querySelector('.token-week-plot').getBoundingClientRect();
+      const labels = [...chart.querySelectorAll('.token-week-day')].map((label) => {
+        const range = document.createRange();
+        range.selectNodeContents(label);
+        const rect = range.getBoundingClientRect();
+        return { text: label.textContent.trim(), left: rect.left, right: rect.right, clipped: label.scrollWidth > label.clientWidth + 0.5 };
+      });
+      return {
+        right: legend.left >= plot.right - 0.5 && legend.top < plot.bottom,
+        legendLeft: Math.round(legend.left),
+        trendLegendLeft: document.querySelector('.trend-section[open] .trend-legend') ? Math.round(document.querySelector('.trend-legend').getBoundingClientRect().left) : null,
+        crowded: labels.slice(1).filter((label, index) => label.left - labels[index].right < 2).map((label) => label.text),
+        clipped: labels.filter((label) => label.clipped).map((label) => label.text)
+      };
+    })()`);
+    if (!week.missing && (!week.right || week.crowded.length || week.clipped.length
+      || (week.trendLegendLeft !== null && Math.abs(week.legendLeft - week.trendLegendLeft) > 4))) {
+      throw new Error(`7-day legend/labels layout off: ${JSON.stringify(week)}`);
+    }
+  }
   // CMM_QA_HOVER=0.0–1.0：把指针放到曲线横向的这个位置，截十字线提示。
   const hoverRatio = Number(process.env.CMM_QA_HOVER);
   if (trendRange && Number.isFinite(hoverRatio)) {

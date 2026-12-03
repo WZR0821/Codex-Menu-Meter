@@ -2,7 +2,7 @@
 
 ## 1. 文档信息
 
-- 当前基线版本：`3.0.3`
+- 当前基线版本：`3.0.4`
 - 应用名称：Glaudex（3.0.0 起；之前叫 Codex Menu Meter，GitHub 仓库从 `WZR0821/Codex-Menu-Meter` 改名为 `WZR0821/Glaudex`）
 - Bundle ID：`local.glaudex`（3.0.0 之前是 `local.codex-menu-meter`）
 - 技术栈：Electron 43、Node.js、原生 Swift Touch Bar helper、Objective-C++ 面板窗口模块（Node-API）
@@ -496,6 +496,24 @@ Touch Bar（2.2.0）：Antigravity 固定三栏 `5h | 7d | GPT/Claude`（`buildA
      `watchPendingLegacyMigration` 重启前先 `flushDailyStoreSync()`（`app.exit` 不走 before-quit）。
   6. Codex 百分比读不到时沿用上次的窗口，但不看周期：重置后还显示上个周期的「已用 92%」。现在只在上次的重置时间还没到、
      且和这次给的相差 5 分钟以内时沿用。
+
+### 6.11 3.0.4：7 天图例放到右边、区域调高
+
+用户 12-03 原话：「你这个直方图区域太小了，一大半还被图例占住了，我建议可以略微调高区域，然后跟下面的折线一样，把图例放到右边，
+这样整体看起来更协调」。
+
+- **桌面**（`apple.css` 里 3.0.4 那段）：
+  - `.token-range-stage > .token-heatmap-wrap` 上下各 10px：这一格高 20px（Intel 本机 103 → 123px），30 天格子在里面居中；
+    7 天、1 年、周报都按这一格的高度排，所以切换视图仍然不变高。
+  - `.token-week:not(.is-line)` 改成两栏网格：左边柱区，右边图例栏固定 96px（左边缘 283px，额度曲线图例 282px），列间 12px。
+    柱区两边内边距 6 / 2px、列间不留空（柱子只占列宽六成），每列约 34px，「11/27」（约 29px）放得下。柱子从约 59px 高到约 113px。
+  - 图例项竖排、间距 5px，长名字在本项里折行（`overflow-wrap: anywhere`），圆点对齐第一行。1 年折线上面那行是说明和最高值，照旧在上面。
+- **图例文字**（`cards.js`）：`legendParts` 把 Cowork 拆成「Cowork · Fable」和一行小字 `coworkLegendNote`（「云端·估算」），
+  `title` 和悬停提示、明细里仍是 `modelLabel` 的整句。两端都用这份标记（类名 `*-key-text`、`*-key-note`）。
+- **手机**（`mobile/app.css` 末尾那段）：414 宽及以上和桌面一样排（图例栏 96px）。更窄的手机每列不到 34px、日期会挤在一起，
+  图例照旧在上面；屏高 720 以下（小屏一屏放完的两档）不加那 20px。
+- **检查**：`qa:render` 在 `CMM_QA_TOKEN_RANGE=week` 时核对图例在柱区右边、左边缘和额度曲线图例相差不超过 4px、日期不挤不截断；
+  `qa:mobile` 多两张 430×932 的 `*-week-wide`（每种语言 47 张），7 天的窄屏、小屏、大屏截图前都核对图例位置和日期间距。
 
 ## 7. 前台应用自动切换
 

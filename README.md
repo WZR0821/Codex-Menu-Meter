@@ -1,7 +1,7 @@
 # Glaudex
 
 > [!IMPORTANT]
-> **最新版 3.0.3 由 Claude Opus 5.5 完成；2.2.0 由 Gemini Neon + Claude Opus 5.5 完成。**
+> **最新版 3.0.4 由 Claude Opus 5.5 完成；2.2.0 由 Gemini Neon + Claude Opus 5.5 完成。**
 >
 > **3.0.0 起改名 Glaudex（原名 Codex Menu Meter）**：G 取自 GPT 和 Google，laude 取自 Claude，ex 取自 Codex。仓库地址也从 `WZR0821/Codex-Menu-Meter` 改成了 `WZR0821/Glaudex`，旧链接会自动跳转。
 
@@ -10,6 +10,10 @@
 Glaudex 是一款 macOS 菜单栏小工具：查看 GPT（Codex）、Claude Code 与 Google（Antigravity）的剩余额度、重置时间和本地 Token 活动，以及 GPT 的模型雷达，支持 Touch Bar、手机查看和加密云同步。还可按需启用 Kimi / GLM Coding Plan 额度查询；Qwen 在当前版本中仅提供说明入口。
 
 > [!TIP]
+> **3.0.4 的变化：**
+> - **7 天直方图的图例挪到右边**：和下面额度曲线一样竖排在柱区右边，左边缘对齐；柱区不再被图例占掉两行，Token 活动这一格也略微调高了 20px，柱子约高了一倍。长型号名在自己那一项里折行，Cowork 写成「Cowork · Fable」加一行小字「云端·估算」。
+> - **手机页面同步**：414 宽及以上的手机（大屏 iPhone）同样把图例放在右边；更窄的手机放不下日期，图例照旧在上面。
+>
 > **3.0.3 的变化：**
 > - **云端 Cowork 的估算按型号分开**：Cowork 可以用 Fable 或 Opus。3.0.3 用官方的 Fable 周限额分出 Cowork 用了多少 Fable、多少 Opus，各按自己的比例折成等价费用和 token，在 Token 活动里分成「Cowork · Fable（云端·估算）」和「Cowork · Opus（云端·估算）」两段。3.0.2 一律按 Claude Code（主要是 Opus）的比例折算，Fable 的 token 数高估了好几倍。
 > - **30 天和 7 天同一套颜色**：30 天格子的悬停提示和所选那天的明细里，每个型号的颜色和 7 天直方图一样；Cowork 的几段固定用紫色。
@@ -34,7 +38,7 @@ Glaudex 是一款 macOS 菜单栏小工具：查看 GPT（Codex）、Claude Code
 
 | 平台 | 当前版本 | 开发者 | 许可 |
 |---|---|---|---|
-| macOS（Intel / Apple Silicon） | 3.0.3 | Jerry Wong | [MIT](LICENSE) |
+| macOS（Intel / Apple Silicon） | 3.0.4 | Jerry Wong | [MIT](LICENSE) |
 
 ## 主要功能
 
@@ -52,9 +56,9 @@ Glaudex 是一款 macOS 菜单栏小工具：查看 GPT（Codex）、Claude Code
 - 手机查看：同一局域网 / Tailscale 下的实时只读页面，或端到端加密的云同步（Mac 离线时也能看最后一次数据）。
 - 界面语言：中文 / English / 日本語；外观：浅色 / 深色 / 跟随系统。
 
-<img src="docs/screenshots/google-usage.png" width="260" alt="Google（Antigravity）用量面板：近 7 天每个型号一个固定颜色，Gemini 4 Neon 用 Google 绿，Hydrogen 是浅绿，Opus 5.5 和 Sonnet 5.5 是 Claude 橙色系的深浅，GPT-OSS 是 GPT 蓝色系"><img src="docs/screenshots/codex-usage.png" width="260" alt="GPT 用量面板：近 30 天日历，按排名分五档深浅"><img src="docs/screenshots/claude-usage.png" width="260" alt="Claude 用量面板：近 7 天按模型分色，Fable 5.2 用 Claude 橙，其他型号是橙色系的深浅">
+<img src="docs/screenshots/google-usage.png" width="260" alt="Google（Antigravity）用量面板：近 7 天每个型号一个固定颜色，图例竖排在柱子右边，Gemini 4 Neon 用 Google 绿，Hydrogen 是浅绿，Opus 5.5 和 Sonnet 5.5 是 Claude 橙色系的深浅，GPT-OSS 是 GPT 蓝色系"><img src="docs/screenshots/codex-usage.png" width="260" alt="GPT 用量面板：近 30 天日历，按排名分五档深浅"><img src="docs/screenshots/claude-usage.png" width="260" alt="Claude 用量面板：近 7 天按模型分色，Fable 5.2 用 Claude 橙，其他型号是橙色系的深浅，图例在右边">
 
-<img src="docs/screenshots/google-reset.png" width="260" alt="Google 的重置页：重置卡暂未开放，下面是两组额度窗口的重置时间"><img src="docs/screenshots/claude-trend.png" width="260" alt="Claude 额度曲线：图例在右边，曲线变窄"><img src="docs/screenshots/google-switch.png" width="260" alt="Google 面板切到 GPT/Claude 组：两张卡、明细和本周额度去向都换成这一组的">
+<img src="docs/screenshots/google-reset.png" width="260" alt="Google 的重置页：重置卡暂未开放，下面是两组额度窗口的重置时间"><img src="docs/screenshots/claude-trend.png" width="260" alt="Claude 近 7 天直方图和额度曲线：两处图例都竖排在右边、左边缘对齐"><img src="docs/screenshots/google-switch.png" width="260" alt="Google 面板切到 GPT/Claude 组：两张卡、明细和本周额度去向都换成这一组的">
 
 <img src="docs/screenshots/codex-year.png" width="260" alt="GPT 近 1 年每月用量的折线，展开本周额度去向"><img src="docs/screenshots/claude-recap.png" width="260" alt="Claude 上周的周报，展开本周额度去向">
 
@@ -179,6 +183,7 @@ npm run qa:cloud
 
 ## 版本记录
 
+- **3.0.4**：7 天直方图的型号图例改成竖排在柱区右边（和额度曲线一样、左边缘对齐），Token 活动区域调高 20px，柱子约高一倍；长型号名折行，Cowork 的「云端·估算」写成第二行小字。手机页面 414 宽及以上同样排，更窄的手机图例仍在上面。[发布记录](docs/RELEASE-3.0.4.md)
 - **3.0.3**：云端 Cowork 的估算按 Fable / Opus 分开换算（3.0.2 按 Opus 的比例算，Fable 的 token 高估好几倍）；30 天视图的型号颜色和 7 天一致；设置改成两级展开、默认一屏放完；修了价格表新增分档时当天用量翻倍、Claude 历史跨文件重复计数、设置保存失败后重试写回旧值、改名迁移先于单实例检查、GPT 额度沿用上一周期数字等问题。[发布记录](docs/RELEASE-3.0.3.md)
 - **3.0.2**：维护版本，按 3.0.1 的审查修复手册修了 14 处：Claude Cowork 的用量计入统计；每日存档改成按会话来源记账（删掉的日志用量保留、新会话正常累加、迟到的旧日志能补进来，升级时自动转换并留备份）；从 Codex Menu Meter 迁移可以中断后继续；额度百分比读不到时不再当成 0%；费用显示前不再四舍五入，分档计价改了价格后历史照新价重算；连续改设置不再互相改回、保存失败可重试；手机快照保留全部型号名、小屏额度曲线收成按钮；30 天格子并列排名、标月份、可键盘操作；额度「明细」入口常显；GPT 重置页标官方来源。[发布记录](docs/RELEASE-3.0.2.md)
 - **3.0.1**：7 天直方图按「家族色系」配色：各家最强的型号用代表色，其他型号用这一家颜色的深浅，每个型号的颜色分好就不再变，三个面板里同一型号同色、型号之间不重复；柱子每段改成小圆角、段间稍微拉开；Google 重置页最上面改成重置卡（接口还没开放，写「暂未开放」），去掉 AI 点数。[发布记录](docs/RELEASE-3.0.1.md)

@@ -38,8 +38,8 @@ const NAV_CAPTURES = [
 ];
 const FULL_CAPTURES = [
   'usage-week', 'usage-week-detail', 'claude-usage-readout', 'claude-week-detail',
-  'claude-usage-compact', 'claude-usage-narrow', 'claude-usage-week-narrow', 'claude-usage-week-compact',
-  'usage-compact', 'usage-narrow', 'usage-week-narrow', 'usage-week-compact',
+  'claude-usage-compact', 'claude-usage-narrow', 'claude-usage-week-narrow', 'claude-usage-week-compact', 'claude-usage-week-wide',
+  'usage-compact', 'usage-narrow', 'usage-week-narrow', 'usage-week-compact', 'usage-week-wide',
   ...['usage', 'claude-usage'].flatMap((prefix) => ['', '-compact', '-narrow']
     .flatMap((suffix) => ['year', 'recap'].map((range) => `${prefix}-${range}${suffix}`))),
   'usage-year-detail', 'usage-recap-detail', 'usage-hours-detail', 'claude-usage-hours-detail',
@@ -214,6 +214,38 @@ async function capture(name, { singleScreen = false } = {}) {
   at(`capture ${name}: write`, null);
   const image = await window.webContents.capturePage();
   written.push(writePng(file, image));
+}
+
+// 3.0.4：7 天图例在 414 宽及以上竖排在柱区右边，更窄时照旧在上面；两种排法下日期都不能挤在一起、不能被截断。
+async function checkWeekLayout(name, { legendRight }) {
+  at(`${name}: 7-day legend and day labels`, '.week-chart');
+  const layout = await evaluate(`(() => {
+    const chart = document.querySelector('.token-stage .week-chart:not(.is-line)');
+    if (!chart) return { error: 'no 7-day chart' };
+    const legend = chart.querySelector('.week-legend').getBoundingClientRect();
+    const plot = chart.querySelector('.week-plot').getBoundingClientRect();
+    const labels = [...chart.querySelectorAll('.week-day')].map((label) => {
+      const range = document.createRange();
+      range.selectNodeContents(label);
+      const rect = range.getBoundingClientRect();
+      return { text: label.textContent.trim(), left: rect.left, right: rect.right, clipped: label.scrollWidth > label.clientWidth + 0.5 };
+    });
+    const crowded = labels.slice(1).filter((label, index) => label.left - labels[index].right < 2).map((label, index) => labels[index].text + '|' + label.text);
+    return {
+      right: legend.left >= plot.right - 0.5 && legend.top < plot.bottom,
+      top: legend.bottom <= plot.top + 0.5,
+      crowded,
+      clipped: labels.filter((label) => label.clipped).map((label) => label.text)
+    };
+  })()`);
+  console.log(`${name}: ${JSON.stringify(layout)}`);
+  if (layout.error) throw new QaStepError(current.step, '.week-chart', layout.error);
+  if (legendRight ? !layout.right : !layout.top) {
+    throw new QaStepError(current.step, '.week-legend', `legend should be ${legendRight ? 'right of' : 'above'} the bars: ${JSON.stringify(layout)}`);
+  }
+  if (layout.crowded.length || layout.clipped.length) {
+    throw new QaStepError(current.step, '.week-day', `day labels crowded or clipped: ${JSON.stringify(layout)}`);
+  }
 }
 
 async function selectPlatform(id, step = `${id}: select platform`) {
@@ -395,10 +427,17 @@ async function fullFlow() {
   await capture('claude-usage-narrow', { singleScreen: true });
   // 7 天直方图比 30 天格子高，Claude 又带着 Fable，是最容易超出一屏的组合。
   await click('claude-usage-week-narrow: 7-day range', '[data-token-range="week"]', { wait: 300 });
+  await checkWeekLayout('claude-usage-week-narrow', { legendRight: false });
   await capture('claude-usage-week-narrow', { singleScreen: true });
   window.setSize(375, 667);
   await delay(450);
+  await checkWeekLayout('claude-usage-week-compact', { legendRight: false });
   await capture('claude-usage-week-compact', { singleScreen: true });
+  // 430×932（大屏 iPhone）：图例在右边，柱区也比 390 宽时高 20px。
+  window.setSize(430, 932);
+  await delay(450);
+  await checkWeekLayout('claude-usage-week-wide', { legendRight: true });
+  await capture('claude-usage-week-wide', { singleScreen: true });
   await click('claude: back to 30-day range', '[data-token-range="month"]', { wait: 300 });
   await selectPlatform('codex', 'codex: select platform (375×667)');
   window.setSize(375, 667);
@@ -408,10 +447,16 @@ async function fullFlow() {
   await delay(450);
   await capture('usage-narrow', { singleScreen: true });
   await click('usage-week-narrow: 7-day range', '[data-token-range="week"]', { wait: 300 });
+  await checkWeekLayout('usage-week-narrow', { legendRight: false });
   await capture('usage-week-narrow', { singleScreen: true });
   window.setSize(375, 667);
   await delay(450);
+  await checkWeekLayout('usage-week-compact', { legendRight: false });
   await capture('usage-week-compact', { singleScreen: true });
+  window.setSize(430, 932);
+  await delay(450);
+  await checkWeekLayout('usage-week-wide', { legendRight: true });
+  await capture('usage-week-wide', { singleScreen: true });
   await click('usage: back to 30-day range', '[data-token-range="month"]', { wait: 300 });
   // 2.0.0：1 年折线和上周的周报两个视图，两个平台、三种尺寸都要一屏放完。
   for (const [providerKey, prefix] of [['codex', 'usage'], ['claude', 'claude-usage']]) {

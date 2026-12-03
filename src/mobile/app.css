@@ -1436,6 +1436,39 @@ body.service-alert[data-view="usage"] footer { display: none; }
 }
 .week-key { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .series-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--series-color); }
+/* 3.0.4：和桌面一致——格子区上下各多留 10px（30 天格子居中，其余视图跟着变高），7 天图例竖排在柱区右边，
+   长名字在自己那一项里折行，Cowork 的「云端·估算」写成第二行小字。图例这一栏和桌面一样宽 96px。
+   日期「11/27」要约 30px、每列至少 34px 才不挤，所以只在 414 宽及以上（大屏 iPhone）这么排；更窄的手机图例照旧在上面。
+   屏高 720 以下（小屏一屏放完的那两档）不加这 20px，只靠图例挪到右边让柱子变高。 */
+.token-stage > .heatmap { padding: 10px 0; }
+@media (max-height: 720px) {
+  .token-stage > .heatmap { padding: 0; }
+}
+.week-key-note { color: var(--label-3); font-size: 10px; }
+.week-key-text { min-width: 0; overflow-wrap: anywhere; }
+@media (min-width: 414px) {
+  .week-chart:not(.is-line) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 96px;
+    grid-template-rows: minmax(0, 1fr);
+    column-gap: 12px;
+  }
+  .week-chart:not(.is-line) > .week-plot { grid-area: 1 / 1; column-gap: 0; padding: 0 2px 0 4px; }
+  .week-chart:not(.is-line) > .week-legend {
+    grid-area: 1 / 2;
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: flex-start;
+    gap: 5px;
+    min-width: 0;
+    max-width: 100%;
+    margin: 2px 0 0;
+    overflow: hidden;
+  }
+  .week-chart:not(.is-line) .week-key { align-items: flex-start; max-width: 100%; white-space: normal; }
+  .week-chart:not(.is-line) .series-dot { margin-top: 3px; }
+  .week-chart:not(.is-line) .week-key-note { display: block; line-height: 13px; }
+}
 .week-plot {
   display: grid;
   flex: 1 1 0;
