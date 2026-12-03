@@ -15,11 +15,11 @@ const { isCredentialUsable, isRefreshTokenExpired, mergeRefreshedOAuth } = requi
 const { parseClaudeTimestamp, normalizeClaudeOfficialUsage, resolveClaudePlan } = require('./claude-usage');
 const { backfillFiles } = require('./history-backfill');
 const {
-  calibrate: calibrateCowork,
+  estimateSample: estimateCoworkSample,
   mergeIntoDays: mergeCoworkIntoDays,
   normalizeStore: normalizeCoworkStore,
   recordSample: recordCoworkSample,
-  surfacePoints
+  summarizeLocal: summarizeCoworkLocal
 } = require('./cowork-estimate');
 const { buildActivityWindows } = require('./activity-windows');
 const { buildWeeklyReport, fiveHourWindows } = require('./usage-recap');
@@ -134,17 +134,26 @@ function watchPendingLegacyMigration() {
     if (legacyInstanceRunning(legacyDir)) return;
     clearInterval(timer);
     // 旧版已经退出：重启一次，在启动最早的时候完成迁移（这时还没读设置和存档）。
+    // app.exit 不走 before-quit，先把排着队的每日存档写下去（3.0.3 修）。
+    flushDailyStoreSync();
     app.relaunch();
     app.exit(0);
   }, 60_000);
   timer.unref?.();
 }
 
-if (process.env.CMM_USER_DATA_DIR) {
-  app.setPath('userData', process.env.CMM_USER_DATA_DIR);
-} else {
-  migrateLegacyUserData();
+if (process.env.CMM_USER_DATA_DIR) app.setPath('userData', process.env.CMM_USER_DATA_DIR);
+
+// 先拿单实例锁再迁移（3.0.3 修）：已经开着一个 Glaudex 时再启动一次，第二个进程不能先把旧目录的存档并进
+// 正在用的新目录、改掉旧目录的名字，再因为拿不到锁退出——开着的那个之后会把内存里的存档写回去，并进来的就丢了。
+// 锁文件放在新目录里，迁移按文件逐项搬，多出来的锁文件不影响。
+const hasSingleInstanceLock = app.requestSingleInstanceLock();
+if (!hasSingleInstanceLock) {
+  app.quit();
+  process.exit(0);
 }
+
+if (!process.env.CMM_USER_DATA_DIR) migrateLegacyUserData();
 
 const CHATGPT_BASE_URL = 'https://chatgpt.com/backend-api';
 const CODEX_USAGE_URL = `${CHATGPT_BASE_URL}/wham/usage`;
@@ -336,12 +345,6 @@ const defaultSettings = {
   provider: 'codex',
   providerSettings: defaultProviderSettings()
 };
-
-const hasSingleInstanceLock = app.requestSingleInstanceLock();
-if (!hasSingleInstanceLock) {
-  app.quit();
-  process.exit(0);
-}
 
 app.on('second-instance', () => {
   if (!panel || panel.isDestroyed()) createPanel();
@@ -2279,17 +2282,28 @@ async function noteCoworkUsage() {
   const breakdown = usage?.surfaceBreakdown;
   const week = usage?.secondaryWindow;
   if (!breakdown || !week || week.stale) return;
-  const points = surfacePoints(breakdown, week, 'cowork');
-  if (points === null) return;
-  const store = await ensureCoworkEstimate();
-  const local = state.claudeActivity?.data?.windows?.week;
-  const ratio = calibrateCowork({
-    localTokens: local?.tokens,
-    localCostUsd: local?.attribution?.costUsd,
-    claudeCodePoints: surfacePoints(breakdown, week, 'claude_code')
-  });
   const windowStart = breakdown.windowStart || (week.resetAt ? week.resetAt - 7 * 24 * 60 * 60 * 1000 : null);
-  const result = recordCoworkSample(store, { windowStart, points, day: formatLocalIsoDate(new Date()), ratio });
+  // 本机日志用刚扫过的那一份（Token 活动刷新时扫的），还没扫过就先只记点数，等活动刷新完再算比例。
+  const entries = claudeEntriesSnapshot.entries;
+  const local = entries && windowStart ? summarizeCoworkLocal(entries, {
+    weekStart: windowStart,
+    weekEnd: Date.now(),
+    mixFrom: activityWindowStartTs(),
+    costOf: entryCostUsd,
+    isLocalCowork: (entry) => typeof entry.source === 'string' && entry.source.startsWith(`claude:${COWORK_SESSIONS_DIR}${path.sep}`)
+  }) : null;
+  const fable = (usage.extraWindows || []).find((item) => /fable|mythos/i.test(String(item?.name || '')) && !item.stale) || null;
+  const store = await ensureCoworkEstimate();
+  const sample = estimateCoworkSample({ breakdown, weekly: week, fable, local, fableWeight: store.weight });
+  if (!sample) return;
+  const result = recordCoworkSample(store, {
+    windowStart,
+    points: sample.points,
+    fablePoints: sample.fablePoints,
+    day: formatLocalIsoDate(new Date()),
+    calibration: sample.calibration,
+    learnedWeight: sample.learnedWeight
+  });
   if (!result.changed) return;
   await writeFileAtomic(COWORK_ESTIMATE_PATH, `${JSON.stringify(store)}\n`).catch(() => {});
   if (result.daysChanged && isProviderEnabled('claude', settings.providerSettings)) refreshClaudeActivity().catch(() => {});
@@ -2531,7 +2545,10 @@ function labelClaudeEntries(fileEntries, file, birthMs) {
     entry.source = source;
     if (!entry.sessionId) entry.sessionId = fallbackSessionId;
     entry.copied = hasOwn && entry.ts < copiedBefore;
-    if (cowork) entry.cwd = COWORK_PROJECT_LABEL;
+    if (cowork) {
+      entry.cwd = COWORK_PROJECT_LABEL;
+      entry.cowork = true;
+    }
   }
   return fileEntries;
 }
@@ -2754,7 +2771,12 @@ async function readClaudeActivity() {
   const entries = await collectClaudeEntries();
   if (!entries.length) throw new Error(tr('errNoLocalClaude'));
   const activity = await attachHistory('claude', buildLocalActivity(entries, 'claude_local', state.claudeUsage?.data), entries);
-  return attachCoworkEstimate(attachRecap('claude', activity, entries, state.claudeUsage?.data));
+  const merged = await attachCoworkEstimate(attachRecap('claude', activity, entries, state.claudeUsage?.data));
+  // Cowork 估算的几段也登记进配色表：7 天、30 天、1 年里同一段永远同一个颜色（不登记的话每张图临时挑号，会对不上）。
+  if (merged.days.some((day) => day.coworkEstimate) || merged.history?.days?.some((day) => day.coworkEstimate)) {
+    attachModelColors(merged, { days: {} }, merged.history?.days);
+  }
+  return merged;
 }
 
 // ---- Google Antigravity（2.1.0）：额度读本机语言服务，Token 活动读本机会话库，细节见 src/antigravity.js ----
@@ -3165,12 +3187,13 @@ async function attachHistory(provider, activity, entries) {
 
 // 把这一家存档里和现扫到的型号都登记进配色表，再把整张表挂到活动数据上（两端画图时按它查颜色）。
 // 新登记的型号接过代表色时，旧的那个会改号，所以表有变化就顺手换掉另外两家活动数据里的表。
-function attachModelColors(activity, providerStore) {
+function attachModelColors(activity, providerStore, extraDays = null) {
   let result;
   try {
     result = modelColorStore.sync([
       ...candidatesFromDayRecords(providerStore?.days),
-      ...candidatesFromActivityDays(activity?.days)
+      ...candidatesFromActivityDays(activity?.days),
+      ...candidatesFromActivityDays(extraDays)
     ]);
   } catch {
     return;
@@ -3224,6 +3247,20 @@ async function runHistoryBackfills() {
   }
 }
 
+const CLAUDE_HISTORY_DEDUPE = 1;
+
+// 按创建时间排（先读原会话、后读续接出来的），读不到时间的排最后、保持原顺序。
+async function sortByBirth(files) {
+  const withBirth = await Promise.all(files.map(async (file, index) => {
+    try {
+      return { file, index, birth: claudeBirthMs(await fs.stat(file)) };
+    } catch {
+      return { file, index, birth: Infinity };
+    }
+  }));
+  return withBirth.sort((a, b) => a.birth - b.birth || a.index - b.index).map((item) => item.file);
+}
+
 // Codex 的 rollout 文件名带创建时间；创建在窗口起点之后的文件不会有更早的记录，回填时跳过。
 function codexRolloutStartTs(file) {
   const match = /rollout-(\d{4})-(\d{2})-(\d{2})T(\d{2})-(\d{2})-(\d{2})/.exec(path.basename(file));
@@ -3263,7 +3300,15 @@ async function backfillProviderHistory(provider) {
     }
     const parser = isClaude ? parseClaudeTranscriptLines : parseCodexRolloutLines;
     const sourceOf = (file) => (isClaude ? `claude:${file.replace(/\.jsonl$/, '')}` : `codex:${transcriptBaseName(file)}`);
+    // Claude：续接、分叉出来的会话会把旧记录整段抄进新文件，现扫按消息 id 跨文件去重（先读创建得早的），
+    // 补扫也要这样，不然整份都是抄来的文件会再算一遍（3.0.2 的存档里 7 月 9 日因此多了约 320 万 token）。
+    // 3.0.2 存下的 Claude 历史没这样去过重：整份重读一遍，读到的文件先清掉它以前记的再记（dedupe 记下版本，只做一次）。
+    const rebuild = isClaude && providerStore.dedupe !== CLAUDE_HISTORY_DEDUPE;
+    if (rebuild) providerStore.scanned = {};
+    if (isClaude) files = await sortByBirth(files);
+    const seenIds = new Set();
     const result = await backfillFiles(providerStore, files, {
+      rebuild,
       cutoffDay,
       ingest: options,
       listComplete,
@@ -3274,7 +3319,7 @@ async function backfillProviderHistory(provider) {
       inWindow: (file, info) => (isClaude ? claudeBirthMs(info) >= cutoffTs : (codexRolloutStartTs(file) ?? 0) >= cutoffTs),
       prepare: (raw, file, info) => {
         if (isClaude) labelClaudeEntries(raw, file, claudeBirthMs(info));
-        const seen = new Set();
+        const seen = isClaude ? seenIds : new Set();
         const entries = [];
         for (const entry of raw) {
           if (entry.copied) continue;
@@ -3295,6 +3340,11 @@ async function backfillProviderHistory(provider) {
     complete = result.complete;
     changed = result.changed;
     progressed = result.progressed;
+    // 有文件这一轮没读成也记下：它以前记的那份没被清掉，下一轮照常补读；不然每一轮都要整份重读。
+    if (rebuild) {
+      providerStore.dedupe = CLAUDE_HISTORY_DEDUPE;
+      progressed = true;
+    }
   }
   if (providerStore.backfilled !== complete || changed || progressed) {
     providerStore.backfilled = complete;

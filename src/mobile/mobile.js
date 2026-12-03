@@ -1894,7 +1894,8 @@ function renderActivity(activitySlice) {
   const totals = view.totals;
   currentTokenView = view;
   currentTokenActivity = activity;
-  currentWeekSeries = chartView ? CARDS.seriesFor(view) : null;
+  // 30 天也算一套（按这 30 天的合计），所选那天的型号拆分和 7 天的柱子同一个颜色（3.0.3）。
+  currentWeekSeries = CARDS.seriesFor(view);
   // 30 天格子在其余视图里照样排出来、只是藏起来，柱状图叠在同一格里按它的高度排：切换时卡片尺寸不动。
   const totalLabel = T(range === 'week' ? 'totalWeek' : 'total');
   const detailBody = dayView
@@ -1974,7 +1975,8 @@ function tokenDetailHtml(day) {
   const bucket = tokenRange === 'week' && currentTokenView
     ? currentTokenView.buckets.find((item) => item.key === day.day)
     : null;
-  const models = bucket ? CARDS.modelsHtml(bucket.totals, { lang, series: currentWeekSeries }) : '';
+  const totals = bucket ? bucket.totals : tokenRange === 'month' ? { tokens: day.tokens, models: day.models } : null;
+  const models = totals && currentWeekSeries ? CARDS.modelsHtml(totals, { lang, series: currentWeekSeries }) : '';
   const hours = CARDS.hoursHtml(day, {
     lang,
     windows: currentTokenActivity?.fiveHourWindows,
@@ -2438,7 +2440,7 @@ function normalizeModelKey(value) {
 function formatModelName(value) {
   // 快照太大时折叠的型号（第 09 项），和「未知型号」分开写。
   if (value === 'glaudex:folded-models') return CARDS.text(lang, 'modelsFolded');
-  if (value === 'glaudex:cowork-estimate') return CARDS.text(lang, 'modelCoworkEstimate');
+  if (String(value || '').startsWith('glaudex:cowork-estimate')) return CARDS.modelLabel(value, lang);
   return TOKEN_WEEK.formatModelName(value) || 'Model';
 }
 

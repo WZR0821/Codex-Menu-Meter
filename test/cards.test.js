@@ -419,3 +419,30 @@ test('surface breakdown lists Cowork and active surfaces by share of the weekly 
   assert.equal(CARDS.surfaceBreakdownHtml(null, { lang: 'zh-CN' }), '');
   assert.equal(CARDS.surfaceBreakdownHtml({ rows: [{ key: 'chat', sharePercent: 0, limitPercent: 0 }] }, { lang: 'zh-CN' }), '');
 });
+
+test('the 30-day view colours each model exactly like the 7-day bars (3.0.3)', () => {
+  const activity = {
+    days: [
+      { day: '2026-12-02', tokens: 300, models: [{ model: 'claude-opus-5-5', value: 200 }, { model: 'glaudex:cowork-estimate:fable', value: 100 }] },
+      { day: '2026-11-10', tokens: 900, models: [{ model: 'claude-sonnet-5-5', value: 900 }] }
+    ],
+    modelColors: {
+      'claude-opus-5-5': { family: 'claude', shade: 0 },
+      'claude-sonnet-5-5': { family: 'claude', shade: 5 },
+      'glaudex:cowork-estimate:fable': { family: 'misc', shade: 0 }
+    }
+  };
+  const now = new Date('2026-12-03T10:00:00');
+  const week = CARDS.seriesFor(CARDS.buildView('week', activity, { now }));
+  const month = CARDS.seriesFor(CARDS.buildView('month', activity, { now }));
+  for (const model of ['claude-opus-5-5', 'glaudex:cowork-estimate:fable']) {
+    assert.equal(month.slots.get(model), week.slots.get(model));
+  }
+  assert.equal(month.slots.get('claude-sonnet-5-5'), 'claude-5');
+  assert.deepEqual(CARDS.dayTooltipModels(activity.days[0], month).map((item) => [item.model, item.slot]), [
+    ['claude-opus-5-5', 'claude-0'],
+    ['glaudex:cowork-estimate:fable', 'misc-0']
+  ]);
+  assert.equal(CARDS.modelLabel('glaudex:cowork-estimate:fable', 'zh-CN'), 'Cowork · Fable（云端·估算）');
+  assert.equal(CARDS.modelLabel('glaudex:cowork-estimate:opus', 'en-US'), 'Cowork · Opus (cloud, est.)');
+});

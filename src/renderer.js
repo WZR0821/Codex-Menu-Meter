@@ -2173,7 +2173,8 @@ function renderTokenActivity(tokenState) {
     ? heatmap.days.find((day) => day.day === activeTokenDay && rangeDayKeys.has(day.day)) || today
     : null;
   const selectedBucket = dayView ? null : CARDS.selectedBucket(view, activeTokenBucket[range]);
-  const series = chartView ? CARDS.seriesFor(view) : null;
+  // 30 天也要一套：格子的悬停提示和所选那天的型号拆分，和 7 天柱子用同一个登记表的颜色（3.0.3）。
+  const series = CARDS.seriesFor(view);
   const statsHtml = `
     <div>
       <span>${escapeHtml(T('todayUsed'))}</span>
@@ -2207,7 +2208,7 @@ function renderTokenActivity(tokenState) {
               data-cost="${escapeHtml(cellSecondaryText(day))}"
               data-cache="${escapeHtml(T('cacheHitRate', { v: formatCacheHitRate(day.cachedInputTokens, day.inputTokens) }))}"
               data-cache-tone="${cacheHitTone(day.cachedInputTokens, day.inputTokens)}"
-              data-models="${escapeHtml(JSON.stringify(day.models || []))}"
+              data-models="${escapeHtml(JSON.stringify(CARDS.dayTooltipModels(day, series)))}"
               data-threads="${escapeHtml(cellMetaText(day))}"
               aria-label="${escapeHtml(`${day.day}${T('colonSep')}${T('usedAmount', { v: formatTokenCount(day.tokens) })}`)}"
               title="${escapeHtml(`${day.day}${T('colonSep')}${T('usedAmount', { v: formatTokenCount(day.tokens) })}`)}"
@@ -2256,7 +2257,7 @@ function renderTokenActivity(tokenState) {
           <span class="token-detail"><strong>${escapeHtml(detailText)}</strong></span>
         </summary>
         <div class="disclosure-content">
-          ${dayView ? tokenDayDetailHtml(view, today, selectedDay, activity) : CARDS.bucketDetailHtml(view, selectedBucket, { lang, series })}
+          ${dayView ? tokenDayDetailHtml(view, today, selectedDay, activity, series) : CARDS.bucketDetailHtml(view, selectedBucket, { lang, series })}
         </div>
       </details>
     </section>
@@ -2277,7 +2278,7 @@ function renderTokenActivity(tokenState) {
 }
 
 // 7 天 / 30 天视图的「统计详情」：今天和整个范围的读写、命中率，所选那一天的会话数、按小时分布和项目拆分，加上费用。
-function tokenDayDetailHtml(view, today, selectedDay, activity) {
+function tokenDayDetailHtml(view, today, selectedDay, activity, series = null) {
   const totals = view.totals;
   const windowDays = view.dayCount;
   const detailSessions = T('sessionsCount', { n: Number(selectedDay.threads || 0) });
@@ -2304,6 +2305,7 @@ function tokenDayDetailHtml(view, today, selectedDay, activity) {
       ${detailMetric(formatMonthDay(selectedDay.day), `${detailSessions} · ${detailCache}`)}
     </dl>
     ${CARDS.hoursHtml(selectedDay, { lang, windows: activity.fiveHourWindows, fiveHourUnlimited: activity.fiveHourUnlimited })}
+    ${series ? CARDS.modelsHtml({ tokens: selectedDay.tokens, models: selectedDay.models }, { lang, series }) : ''}
     ${projectBreakdownHtml(selectedDay)}
     <p class="detail-note">${escapeHtml(costLine)}</p>
     ${unpricedLine ? `<p class="detail-note">${escapeHtml(unpricedLine)}</p>` : ''}
@@ -3514,7 +3516,7 @@ function cellMetaText(day) {
 // gpt-6.2-sol → GPT-6.2 Sol、claude-opus-5-5 → Opus 5.5，和雷达页的型号写法一致（规则在 token-week.js）。
 function formatModelName(value) {
   if (value === 'glaudex:folded-models') return CARDS.text(lang, 'modelsFolded');
-  if (value === 'glaudex:cowork-estimate') return CARDS.text(lang, 'modelCoworkEstimate');
+  if (String(value || '').startsWith('glaudex:cowork-estimate')) return CARDS.modelLabel(value, lang);
   return TOKEN_WEEK.formatModelName(value);
 }
 

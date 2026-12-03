@@ -4,10 +4,11 @@ const qrcode = require('qrcode-generator');
 const { exitUsage, freshOutputDir, parseArgs, planOutputs, QaUsageError, writePng } = require('./qa-output');
 
 // 用法：npm run qa:settings -- [--output <settings.png>]（旧写法：直接给一个 .png 路径也行）。
-// 除了这张，还在同一目录写 <名字>-cloud / -top / -alerts / -updates / -keys 五张；没给输出时放进新建的临时目录。
+// 除了这张，还在同一目录写 <名字>-cloud / -top / -alerts / -updates / -keys / -collapsed 六张；没给输出时放进新建的临时目录。
+// -collapsed 是刚打开时的样子（3.0.3 起分组折叠，默认全部收起、一屏放完）；其余几张先把所有分组展开再截。
 // 所有输出在开窗口之前一起核对（见 qa-output.js）：只能是 .png，不能落进源码目录，不覆盖已有的非 PNG 文件。
 const USAGE = 'usage: npm run qa:settings -- [--output <settings.png>]';
-const SECTION_SUFFIXES = ['cloud', 'top', 'alerts', 'updates', 'keys'];
+const SECTION_SUFFIXES = ['cloud', 'top', 'alerts', 'updates', 'keys', 'collapsed'];
 let outputs;
 try {
   const { options, positional } = parseArgs(__filename, { values: ['output'] });
@@ -82,6 +83,8 @@ let settings = {
 };
 
 app.disableHardwareAcceleration();
+// 截图窗口的 localStorage（分组展开状态）放进一次性的目录，不碰装好的 Glaudex 的数据目录。
+app.setPath('userData', require('fs').mkdtempSync(path.join(require('os').tmpdir(), 'glaudex-qa-settings-')));
 
 app.whenReady().then(async () => {
   // CMM_QA_APPEARANCE=dark|light：按指定外观截图（默认浅色，和应用默认一致）。
@@ -156,6 +159,7 @@ app.whenReady().then(async () => {
   });
 
   await window.loadFile(path.join(__dirname, '..', 'src', 'settings.html'));
+  await checkGroups(window);
   await window.webContents.executeJavaScript(`new Promise((resolve) => {
     document.querySelector('[data-i18n="mobileSection"]').scrollIntoView({ block: 'start' });
     requestAnimationFrame(() => requestAnimationFrame(resolve));
@@ -211,6 +215,45 @@ app.whenReady().then(async () => {
   app.exit(1);
 });
 
+// 3.0.3 一二级折叠的验收：刚打开全部收起、不用滚动，每组标题右边都有状态，截一张收起的样子；
+// 展开 / 收起记在 localStorage，重新载入后还是这样；最后把所有分组展开，后面的检查和截图照旧。
+async function checkGroups(window) {
+  const page = (code) => window.webContents.executeJavaScript(code);
+  const fail = (message, detail) => { throw new Error(`settings groups: ${message} ${JSON.stringify(detail)}`); };
+  const frame = 'new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))';
+  await page(`localStorage.removeItem('glaudex.settings.groups'); location.reload();`).catch(() => {});
+  await new Promise((resolve) => window.webContents.once('did-finish-load', resolve));
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  const state = await page(`(() => {
+    const groups = [...document.querySelectorAll('details[data-group]')];
+    return {
+      open: groups.filter((group) => group.open).map((group) => group.dataset.group),
+      empty: groups.filter((group) => !document.getElementById(group.dataset.group + 'GroupStatus')?.textContent.trim()).map((group) => group.dataset.group),
+      status: Object.fromEntries(groups.map((group) => [group.dataset.group, document.getElementById(group.dataset.group + 'GroupStatus')?.textContent])),
+      height: document.querySelector('.settings-scroll').scrollHeight,
+      view: document.querySelector('.settings-scroll').clientHeight,
+      quit: Boolean(document.getElementById('quitApp').offsetParent)
+    };
+  })()`);
+  if (state.open.length) fail('every group should start collapsed', state.open);
+  if (state.height > state.view + 1) fail('the collapsed page should fit without scrolling', state);
+  if (state.empty.length) fail('every group needs a status line', state.empty);
+  if (!state.quit) fail('quit must stay visible without expanding anything', state);
+  window.showInactive();
+  window.webContents.invalidate();
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  writePng(sectionOutput.collapsed, await window.webContents.capturePage());
+  // 展开「提醒」和它的「更多提醒」，重新载入后还是展开的。
+  await page(`document.querySelector('[data-group="alerts"] > summary').click(); document.querySelector('[data-group="alertsMore"] > summary').click(); ${frame}`);
+  await page('location.reload()').catch(() => {});
+  await new Promise((resolve) => window.webContents.once('did-finish-load', resolve));
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  const kept = await page(`[...document.querySelectorAll('details[data-group]')].filter((group) => group.open).map((group) => group.dataset.group).join(',')`);
+  if (kept !== 'alerts,alertsMore') fail('open groups were not remembered', kept);
+  await page(`document.querySelectorAll('details[data-group]').forEach((group) => { group.open = true; }); ${frame}`);
+  console.log(`settings groups: collapsed page ${state.height}px in a ${state.view}px window; statuses ${JSON.stringify(state.status)}`);
+}
+
 // 修复手册第 08、14 项的验收：
 // - 第一笔保存还没回来时又改了另一项，两项都留下，界面不先跳回去；快速切两个平台也一样；
 // - 写盘失败时界面回到已保存的值、状态栏可点重试，点了以后才写上；
@@ -257,5 +300,21 @@ async function checkSettingsWrites(window) {
   if (await checked('autoSwitchProvider') === before) fail('UI did not show the retried value', {});
   const after = await page(`({ cls: document.getElementById('saveState').classList.contains('failed'), text: document.getElementById('saveState').textContent })`);
   if (after.cls) fail('failure state stayed after a successful retry', after);
-  console.log(`settings writes: delayed save kept both fields, platform toggles kept, failure retried (${failed.text} → ${after.text})`);
+  // 3.0.3：失败后又改了同一项并存上，之后另一项失败、重试——不能把第一笔的旧值写回去；中间的失败状态也不能被盖掉。
+  const original = settings.autoSwitchProvider;
+  qaSave.failNext = true;
+  await toggle('autoSwitchProvider');
+  await wait(300);
+  await toggle('autoSwitchProvider');
+  await wait(300);
+  if (settings.autoSwitchProvider === original) fail('the second change of the same field did not save', {});
+  const stillFailed = await page(`document.getElementById('saveState').classList.contains('failed')`);
+  if (stillFailed) fail('failure stayed although the same field was saved since', {});
+  qaSave.failNext = true;
+  await toggle('hotkeyEnabled');
+  await wait(300);
+  await page(`document.getElementById('saveState').click()`);
+  await wait(300);
+  if (settings.autoSwitchProvider === original) fail('retry wrote back an older value', { autoSwitchProvider: settings.autoSwitchProvider });
+  console.log(`settings writes: delayed save kept both fields, platform toggles kept, failure retried (${failed.text} → ${after.text}), retry kept later values`);
 }

@@ -56,6 +56,7 @@ const els = {
   showApp: document.getElementById('showApp'),
   quitApp: document.getElementById('quitApp'),
   scroll: document.querySelector('.settings-scroll'),
+  groups: [...document.querySelectorAll('details[data-group]')],
   i18n: [...document.querySelectorAll('[data-i18n]')]
 };
 
@@ -195,6 +196,85 @@ Promise.all([
   applyLanguage(els.language.value);
 });
 
+// ---- 一二级折叠（3.0.3）：默认全部收起、一屏放完；展开了哪些组记在本机（localStorage），下次打开设置还是这样。 ----
+const GROUP_STATE_KEY = 'glaudex.settings.groups';
+
+function restoreGroups() {
+  let saved = null;
+  try {
+    saved = JSON.parse(window.localStorage.getItem(GROUP_STATE_KEY) || 'null');
+  } catch {
+    saved = null;
+  }
+  for (const group of els.groups) {
+    const id = group.dataset.group;
+    if (saved && typeof saved[id] === 'boolean') group.open = saved[id];
+    group.addEventListener('toggle', saveGroups);
+  }
+}
+
+function saveGroups() {
+  const state = Object.fromEntries(els.groups.map((group) => [group.dataset.group, group.open]));
+  try {
+    window.localStorage.setItem(GROUP_STATE_KEY, JSON.stringify(state));
+  } catch {
+    // 存不了就算了，下次按默认展开。
+  }
+}
+restoreGroups();
+
+function setGroupStatus(id, text) {
+  const node = document.getElementById(`${id}GroupStatus`);
+  if (!node) return;
+  node.textContent = text || '';
+  node.title = text || '';
+}
+
+function optionText(select) {
+  return select.selectedOptions?.[0]?.textContent?.trim() || '';
+}
+
+function countOf(boxes) {
+  return T('grpCountOf', { n: boxes.filter((box) => box.checked).length, total: boxes.length });
+}
+
+// 每组标题右边那一行：收起时一眼看到这一组现在是什么状态（展开后由样式藏起来）。
+function renderGroupStatus(settings) {
+  const sep = ' · ';
+  const list = (items) => items.join(T('grpListSep'));
+  setGroupStatus('general', [optionText(els.language), optionText(els.appearance), els.openAtLogin.checked ? T('grpLogin') : '']
+    .filter(Boolean).join(sep));
+  setGroupStatus('panel', countOf([els.autoHideWithMenuBar, els.autoSwitchProvider, els.hotkeyEnabled]));
+
+  const webhook = String(settings.webhookUrl || '').trim();
+  const terms = els.alertThresholds.value === '0' ? T('grpExhaustedOnly') : optionText(els.alertThresholds);
+  setGroupStatus('alerts', els.notificationsEnabled.checked
+    ? [T('grpOn'), terms, webhook ? T('grpPush') : ''].filter(Boolean).join(sep)
+    : T('grpOff'));
+  setGroupStatus('alertsMore', countOf([els.paceAlertsEnabled, els.creditExpiryAlerts, els.weeklyResetReminder]));
+  let host = '';
+  try {
+    host = webhook ? new URL(webhook).hostname : '';
+  } catch {
+    host = webhook;
+  }
+  setGroupStatus('webhook', host || T('grpNotSet'));
+
+  const names = { claude: 'Claude', antigravity: 'Google', kimi: 'Kimi', glm: 'GLM', qwen: 'Qwen' };
+  const enabled = (ids) => ids.filter((id) => providerEls[id]?.enabled?.checked).map((id) => names[id] || id);
+  setGroupStatus('providers', list(['GPT', ...enabled(PROVIDERS.OPTIONAL_PROVIDER_IDS)]));
+  const more = enabled(PROVIDERS.OPTIONAL_PROVIDER_IDS.filter((id) => id !== 'claude' && id !== 'antigravity'));
+  setGroupStatus('moreProviders', more.length ? list(more) : T('grpOff'));
+
+  setGroupStatus('mobile', els.mobileEnabled.checked ? [T('grpOn'), optionText(els.mobileListenScope)].join(sep) : T('grpOff'));
+  setGroupStatus('cloud', els.cloudSyncEnabled.checked ? T('grpOn') : T('grpOff'));
+  const update = settings.update || {};
+  setGroupStatus('updates', update.available && update.latest?.version
+    ? T('grpUpdateAvailable', { version: update.latest.version })
+    : (update.current || appVersion ? `v${update.current || appVersion}` : ''));
+  setGroupStatus('tools', T('grpToolsStatus'));
+}
+
 function render(settings) {
   currentSettings = settings;
   els.language.value = I18N.normalizeLanguage(settings.language);
@@ -312,16 +392,39 @@ function withPendingChanges(snapshot) {
   return inFlightPatches.reduce((view, job) => mergePatch(view, job.patch), snapshot);
 }
 
+// 没存上的改动里去掉这一次已经存好的字段：之后再重试，不会把用户后来改过的值写回旧的（3.0.3 修）。
+function withoutSaved(pending, saved) {
+  if (!pending) return null;
+  const next = { ...pending };
+  for (const key of Object.keys(saved || {})) {
+    if (key !== 'providerSettings') delete next[key];
+  }
+  if (pending.providerSettings && saved?.providerSettings) {
+    const providers = {};
+    for (const [id, value] of Object.entries(pending.providerSettings)) {
+      const rest = { ...value };
+      for (const field of Object.keys(saved.providerSettings[id] || {})) delete rest[field];
+      if (Object.keys(rest).length) providers[id] = rest;
+    }
+    if (Object.keys(providers).length) next.providerSettings = providers;
+    else delete next.providerSettings;
+  }
+  return Object.keys(next).length ? next : null;
+}
+
 async function updateSetting(patch) {
   const job = { patch };
   inFlightPatches.push(job);
-  setSaveFailed(false);
-  els.saveState.textContent = T('saving');
+  // 前面还有没存上的改动时，失败状态（可点重试）留着，不然那一笔就再也没机会重试了。
+  if (!failedPatch) setSaveFailed(false);
+  if (!failedPatch) els.saveState.textContent = T('saving');
   try {
     const snapshot = await window.codexMeter.updateSettings(patch);
     inFlightPatches = inFlightPatches.filter((item) => item !== job);
+    failedPatch = withoutSaved(failedPatch, patch);
     savedSettings = snapshot;
     render(withPendingChanges(snapshot));
+    setSaveFailed(Boolean(failedPatch));
     if (!inFlightPatches.length && !failedPatch) els.saveState.textContent = T('synced');
     return true;
   } catch {
@@ -544,8 +647,13 @@ function applyLanguage(language) {
     const key = providerEls[id]?.key;
     if (key) key.placeholder = key.dataset.stored === 'true' ? T('apiKeyStoredPlaceholder') : key.dataset.emptyPlaceholder || '';
   }
-  if (currentSettings) renderUpdates(currentSettings);
-  els.saveState.textContent = T('synced');
+  if (currentSettings) {
+    renderUpdates(currentSettings);
+    renderGroupStatus(currentSettings);
+  }
+  // 重画时别把「保存失败 · 点此重试」或「正在保存」盖成「已同步」（主进程随时会推来新状态，例如手机联动的运行状态）。
+  if (els.saveState.classList.contains('failed')) els.saveState.textContent = T('settingsSaveFailed');
+  else els.saveState.textContent = inFlightPatches.length ? T('saving') : T('synced');
 }
 
 function handleSettingsWheel(event) {

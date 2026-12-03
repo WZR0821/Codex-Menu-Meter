@@ -206,3 +206,25 @@ test('没有按入口拆分时 surfaceBreakdown 是 null', () => {
   assert.equal(normalizeClaudeOfficialUsage({ ...LIVE_USAGE, seven_day_breakdown: { rows: [] } }).surfaceBreakdown, null);
   assert.equal(normalizeClaudeOfficialUsage({ ...LIVE_USAGE, seven_day_breakdown: { rows: 'x' } }).surfaceBreakdown, null);
 });
+
+test('weekly_scoped_shares gives a scoped limit its share of the weekly quota (3.0.3)', () => {
+  const usage = normalizeClaudeOfficialUsage({
+    seven_day: { utilization: 25, utilization_precise: 25, resets_at: '2026-12-09T12:00:00Z' },
+    limits: [
+      { kind: 'session', percent: 46, resets_at: '2026-12-03T01:50:00Z' },
+      { kind: 'weekly_all', percent: 25, percent_precise: 25, resets_at: '2026-12-09T12:00:00Z' },
+      { kind: 'weekly_scoped', percent: 29, percent_precise: 28.6, resets_at: '2026-12-09T12:00:00Z', scope: { model: { id: null, display_name: 'Fable' } } }
+    ],
+    weekly_scoped_shares: [
+      { limit_index: 2, used_percent_of_weekly: 15, allowance_percent_of_weekly: 50 },
+      { limit_index: 1, used_percent_of_weekly: 25, allowance_percent_of_weekly: 100 },
+      { limit_index: 9, allowance_percent_of_weekly: 30 }
+    ]
+  });
+  const fable = usage.extraWindows.find((item) => item.name === 'Fable');
+  assert.equal(fable.allowancePercent, 50);
+  assert.equal(fable.usedPrecise, 28.6);
+  // 指向不是按模型限额的、越界的下标都不理。
+  assert.equal(usage.secondaryWindow.allowancePercent, undefined);
+  assert.equal(usage.extraWindows.length, 1);
+});

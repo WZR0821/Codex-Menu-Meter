@@ -105,3 +105,30 @@ test('files inside the live window are left to the live scan', async () => {
   assert.equal(total(store), 0);
   assert.equal(Object.keys(store.scanned).length, 0);
 });
+
+test('a rebuild clears what a re-read file recorded before, so cross-file duplicates drop out (3.0.3)', async () => {
+  const { removeSource } = require('../src/daily-store.js');
+  const day = new Date(2026, 6, 9, 12).getTime();
+  const entry = (id, source) => ({ id, ts: day, source, sessionId: source, model: 'claude-opus-5', baseInputTokens: 0, cacheWrite5mTokens: 0, cacheWrite1hTokens: 0, cachedInputTokens: 1000, outputTokens: 10 });
+  const files = { '/a.jsonl': [entry('m1', 'claude:/a'), entry('m2', 'claude:/a')], '/b.jsonl': [entry('m1', 'claude:/b'), entry('m2', 'claude:/b')] };
+  const store = { days: {}, scanned: {} };
+  const options = (rebuild, seen) => ({
+    cutoffDay: '2026-11-04',
+    ingest: { provider: 'claude' },
+    rebuild,
+    stat: async () => ({ size: 1, mtimeMs: 1 }),
+    read: async (file) => files[file].map((item) => ({ ...item })),
+    sourceOf: (file) => `claude:${file.replace(/\.jsonl$/, '')}`,
+    prepare: (raw) => raw.filter((item) => (seen.has(item.id) ? false : seen.add(item.id)))
+  });
+  // 3.0.2 的补扫：每个文件各自去重，b 整份是 a 的抄本，记了两遍。
+  await backfillFiles(store, ['/a.jsonl'], options(false, new Set()));
+  await backfillFiles(store, ['/b.jsonl'], options(false, new Set()));
+  assert.equal(store.days['2026-07-09'].t, 4040);
+  // 重读一遍、跨文件去重：b 那一份清掉后不再记。
+  store.scanned = {};
+  await backfillFiles(store, ['/a.jsonl', '/b.jsonl'], options(true, new Set()));
+  assert.equal(store.days['2026-07-09'].t, 2020);
+  assert.equal(Object.keys(store.days['2026-07-09'].src).length, 1);
+  assert.equal(typeof removeSource, 'function');
+});

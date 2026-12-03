@@ -5,7 +5,7 @@
 // - 读失败的不记进度，这一轮算不完整（界面「待补全」），下一轮再试；
 // - 文件已经不在了的进度记录删掉，它们的用量照留在存档里；列目录本身不完整时不删。
 
-const { ingestEntries, sourceKeyOf } = require('./daily-store.js');
+const { ingestEntries, removeSource, sourceKeyOf } = require('./daily-store.js');
 
 // 一个日志文件在补扫里要不要（再）读：
 // - 没读过，或上次没读成（读失败不记账）→ 读；
@@ -33,6 +33,8 @@ function fileSignature(info) {
  * @param options.inWindow (file, info) => 整个文件都在统计窗口内（交给现扫）时为 true
  * @param options.prepare (raw, file, info) => 真正要记进存档的记录
  * @param options.tick 每读一个文件后让一下事件循环
+ * @param options.rebuild 为真时，读到的文件先把它以前记下的用量整份拿掉再记（3.0.3：跨文件去重的一次性重读；
+ *                        日志只追加不删改，同一个文件的这一份就是它的全部）
  * @returns {{ complete: boolean, changed: boolean, progressed: boolean }}
  */
 async function backfillFiles(providerStore, files, options) {
@@ -45,7 +47,8 @@ async function backfillFiles(providerStore, files, options) {
     sourceOf,
     inWindow = () => false,
     prepare = (raw) => raw,
-    tick = null
+    tick = null,
+    rebuild = false
   } = options;
   if (!providerStore.scanned || typeof providerStore.scanned !== 'object') providerStore.scanned = {};
   let complete = listComplete;
@@ -61,6 +64,7 @@ async function backfillFiles(providerStore, files, options) {
         const signature = fileSignature(info);
         if (historyScanNeeded(providerStore.scanned[key], signature, cutoffDay)) {
           const entries = prepare(await read(file, info), file, info);
+          if (rebuild && removeSource(providerStore, key, ingest?.provider ?? null)) changed = true;
           if (ingestEntries(providerStore, entries, ingest)) changed = true;
           providerStore.scanned[key] = { g: signature, c: cutoffDay };
           progressed = true;

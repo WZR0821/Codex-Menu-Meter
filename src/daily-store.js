@@ -116,14 +116,20 @@ function partsWeight(parts, coefficients) {
 // 由来源贡献（和旧版汇总）重算这一天的合计。m、t、io 等都不落盘，读进来时重算。
 function recomputeDay(record, provider) {
   const sum = dict();
+  // 3.0.1 的旧汇总没算 Cowork：拿来比「新来源盖没盖过旧汇总」的只能是 Cowork 以外的来源（3.0.3 修）。
+  const comparable = dict();
   const sessions = new Set();
   for (const source of Object.values(record.src || {})) {
     if (source.i) sessions.add(source.i);
     for (const [model, tiers] of Object.entries(source.m || {})) {
       const target = sum[model] || (sum[model] = dict());
+      const compare = source.c ? null : (comparable[model] || (comparable[model] = [0, 0, 0, 0, 0, 0]));
       for (const [key, parts] of Object.entries(tiers)) {
         const into = target[key] || (target[key] = [0, 0, 0, 0, 0, 0]);
-        for (let index = 0; index < 6; index += 1) into[index] += num(parts[index]);
+        for (let index = 0; index < 6; index += 1) {
+          into[index] += num(parts[index]);
+          if (compare) compare[index] += num(parts[index]);
+        }
       }
     }
   }
@@ -141,7 +147,7 @@ function recomputeDay(record, provider) {
     for (const [model, legacyTiers] of Object.entries(record.lb.m || {})) {
       const target = sum[model] || (sum[model] = dict());
       const legacyTotal = totalsOf(legacyTiers);
-      const current = totalsOf(target);
+      const current = comparable[model] || [0, 0, 0, 0, 0, 0];
       const deficit = legacyTotal.map((value, index) => Math.max(0, value - current[index]));
       if (!deficit.slice(0, 5).some((value) => value > 0)) continue;
       covered = false;
@@ -203,6 +209,26 @@ function noteCoverage(providerStore, day) {
   return false;
 }
 
+// 两份分档里有区间重叠、边界却不一样的键：说明分档门槛变过。
+function tierSchemeChanged(stored, incoming) {
+  const storedRanges = Object.keys(stored).map(parseTierKey).filter(Boolean);
+  if (!storedRanges.length) return false;
+  for (const key of Object.keys(incoming)) {
+    if (stored[key]) continue;
+    const range = parseTierKey(key);
+    if (!range) continue;
+    if (storedRanges.some((other) => other.fast === range.fast && other.lo < range.hi && range.lo < other.hi
+      && (other.lo !== range.lo || other.hi !== range.hi))) return true;
+  }
+  return false;
+}
+
+function tierTotal(tiers) {
+  let total = 0;
+  for (const parts of Object.values(tiers || {})) total += partsTokens(parts);
+  return total;
+}
+
 // 把一批条目按（天 × 来源）汇总后并进存储。
 // entry.source：来源（日志文件或会话），没有时用 sessionId；entry.sessionId 决定会话数。
 // 同一来源同一天逐分量取大，所以同一批再并一次不算变化；只覆盖到这一天一部分的批次（统计窗口起点那天）也不会把已存的压小。
@@ -224,6 +250,8 @@ function ingestEntries(providerStore, entries, { provider = null, fromTs = -Infi
     let source = dayBatch.get(sourceKey);
     if (!source) {
       source = { i: shortHash(entry.sessionId || sourceName), m: dict() };
+      // Claude 桌面端 Cowork 的会话（3.0.2 起才统计），见 recomputeDay。
+      if (entry.cowork === true) source.c = 1;
       dayBatch.set(sourceKey, source);
     }
     const model = String(entry.model || '?').slice(0, 200);
@@ -250,8 +278,23 @@ function ingestEntries(providerStore, entries, { provider = null, fromTs = -Infi
         dayChanged = true;
         continue;
       }
+      if (incoming.c && !stored.c) {
+        stored.c = 1;
+        dayChanged = true;
+      }
       for (const [model, tiers] of Object.entries(incoming.m)) {
         const target = stored.m[model] || (stored.m[model] = dict());
+        // 价格表多了一个分档门槛（LiteLLM 更新、或者关掉自动更新回到内置表）时，同一批记录的分档键会变
+        // （"s128000~200000" 变成 "s128000~150000" 加 "s150000~200000"）。这时不能逐键取大——新旧两套键会各算一遍、
+        // 合计翻倍（3.0.3 修）。分档方式变了就整份比合计：新的一份不少于旧的就换成新的，否则留旧的。
+        if (tierSchemeChanged(target, tiers)) {
+          if (tierTotal(tiers) >= tierTotal(target)) {
+            for (const key of Object.keys(target)) delete target[key];
+            for (const [key, parts] of Object.entries(tiers)) target[key] = parts.slice();
+            dayChanged = true;
+          }
+          continue;
+        }
         for (const [key, parts] of Object.entries(tiers)) {
           const into = target[key];
           if (!into) {
@@ -288,7 +331,23 @@ function normalizeSource(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const models = cleanModels(raw.m);
   if (!Object.keys(models).length) return null;
-  return { i: typeof raw.i === 'string' ? raw.i.slice(0, 64) : '', m: models };
+  return { i: typeof raw.i === 'string' ? raw.i.slice(0, 64) : '', m: models, ...(raw.c === 1 ? { c: 1 } : {}) };
+}
+
+/**
+ * 把一个来源从所有天里拿掉（3.0.3：Claude 历史重读、跨文件去重之前先清掉这个文件以前记下的）。
+ * 只剩旧版汇总或什么都不剩的天照常处理。返回有没有变化。
+ */
+function removeSource(providerStore, sourceKey, provider) {
+  let changed = false;
+  for (const [day, record] of Object.entries(providerStore.days || {})) {
+    if (!record?.src?.[sourceKey]) continue;
+    delete record.src[sourceKey];
+    changed = true;
+    if (!Object.keys(record.src).length && !record.lb) delete providerStore.days[day];
+    else recomputeDay(record, provider);
+  }
+  return changed;
 }
 
 function normalizeStore(raw) {
@@ -327,6 +386,8 @@ function normalizeStore(raw) {
         }
       }
       next.backfilled = current && source.backfilled === true;
+      // Claude 历史按消息 id 跨文件去重过的版本（3.0.3 起为 1）；没有就在下一次补扫时整份重读一遍。
+      if (current && Number.isInteger(source.dedupe) && source.dedupe > 0) next.dedupe = source.dedupe;
       next.coverageStart = typeof source.coverageStart === 'string' && DAY_KEY.test(source.coverageStart) ? source.coverageStart : null;
       for (const day of Object.keys(next.days)) noteCoverage(next, day);
     }
@@ -355,6 +416,10 @@ function mergeStores(target, incoming) {
           stored.src[key] = JSON.parse(JSON.stringify(source));
           dayChanged = true;
           continue;
+        }
+        if (source.c && !existing.c) {
+          existing.c = 1;
+          dayChanged = true;
         }
         for (const [model, tiers] of Object.entries(source.m || {})) {
           const targetTiers = existing.m[model] || (existing.m[model] = dict());
@@ -430,6 +495,7 @@ function serializeStore(store) {
       backfilled: source.backfilled === true,
       coverageStart: source.coverageStart || null,
       scanned: source.scanned || {},
+      ...(source.dedupe ? { dedupe: source.dedupe } : {}),
       days
     };
   }
@@ -525,6 +591,7 @@ module.exports = {
   normalizeStore,
   parseTierKey,
   pruneStore,
+  removeSource,
   serializeStore,
   sourceKeyOf,
   summarizeDayRecord,

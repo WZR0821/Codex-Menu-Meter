@@ -76,7 +76,11 @@ function normalizeWindow(windowValue, previousWindow = null, now = Date.now) {
       : null;
   const used = parseUsedPercent(windowValue.used_percent);
   if (used === null) {
-    if (previousWindow && Number.isFinite(previousWindow.usedPercent)) {
+    // 上一次的值只在还是同一个周期时沿用：它的重置时间已经过了、或者这次给的重置时间换了（新周期），
+    // 沿用就会把上个周期的「已用 92%」当成现在的（3.0.3 修）。差 5 分钟以内算同一个（reset_after_seconds 换算会有几秒抖动）。
+    const previousReset = Number(previousWindow?.resetAt) || null;
+    const sameCycle = !previousReset || (previousReset > now() && (!resetAt || Math.abs(previousReset - resetAt) <= 5 * 60 * 1000));
+    if (previousWindow && Number.isFinite(previousWindow.usedPercent) && sameCycle) {
       return {
         ...previousWindow,
         resetAt: previousWindow.resetAt || resetAt,

@@ -2,7 +2,7 @@
 
 ## 1. 文档信息
 
-- 当前基线版本：`3.0.2`
+- 当前基线版本：`3.0.3`
 - 应用名称：Glaudex（3.0.0 起；之前叫 Codex Menu Meter，GitHub 仓库从 `WZR0821/Codex-Menu-Meter` 改名为 `WZR0821/Glaudex`）
 - Bundle ID：`local.glaudex`（3.0.0 之前是 `local.codex-menu-meter`）
 - 技术栈：Electron 43、Node.js、原生 Swift Touch Bar helper、Objective-C++ 面板窗口模块（Node-API）
@@ -453,6 +453,49 @@ Touch Bar（2.2.0）：Antigravity 固定三栏 `5h | 7d | GPT/Claude`（`buildA
     `main.js` 的 `noteCoworkUsage` 在 Claude 额度和 Claude 活动刷新后各调一次，存 `userData/cowork-estimate.json`；
     `attachCoworkEstimate` 把估算作为型号 `glaudex:cowork-estimate`（界面「Cowork（云端·估算）」，紫色 misc 系）并进 `days` 和 `history.days`，
     日汇总带 `coworkEstimate`。周报和额度卡明细里的本机 token 不含它。
+
+### 6.10 3.0.3：Cowork 按型号估算、30 天配色、设置折叠、复查修的 bug
+
+用户 12-03 原话：「云端估算的数据要尽量精确一点」「cowork有opus也有fable……你要保留接口和可能性」「cowork这个颜色挺好的……不用改，
+但是三十天那边图例要和七天这边对应起来」「再检查一下bug，设置界面可以精简一点，做一二级展开这种」。
+
+- **Cowork 按型号估算**（`src/cowork-estimate.js`，存档 `cowork-estimate.json` 升到 version 2）：
+  - 依据：官方 `limits[]` 里 Fable 的周限额（`percent_precise`）和 `weekly_scoped_shares[{limit_index, allowance_percent_of_weekly}]`
+    （本机是 50%：Fable 限额是周额度的一半；`limit_index` 是 `limits[]` 的下标），`claude-usage.js` 把它记成 Fable 那个 extra 窗口的 `allowancePercent`。
+  - 实测（12-02 晚、12-03 早两次读数，本机日志）：其他型号（Opus）每点 13.94～14.03 美元，三次都一样；Fable 每点约 7.1～7.4 美元，
+    即同样的等价费用 Fable 扣的额度约是 Opus 的 1.9～2.0 倍。3.0.2 两类一个比例，两次读数解出来就对不上（13.90 / 12.68）。
+  - 算法（`estimateSample`）：未知数是 x、y（Fable、其他型号每美元扣几点）和云端用了多少 Fable。
+    按 x = y 算出的云端 Fable 点数不少于云端总点数时，云端全是 Fable，两条等式解出 x、y，记下倍数 r = x / y（`store.weight`，跨周保留）；
+    否则 x = r·y（r 用学到的，没有就 1），按 Fable 限额算云端的 Fable 占比，分给 Cowork 的 Fable / Opus 两部分。
+    本机 Cowork（虚拟机）的用量按同样的比例折成点数，从官方 Cowork 点数里扣掉（它已经在本机日志里）。
+  - token：等价费用 ÷ 本机近 30 天同一类型号「每个 token 多少美元」（`summarizeLocal` 的 `mix`；Fable 约 1.18 美元 / 百万、Opus 约 0.45）。
+    一类没用过时借另一类的比例。
+  - 型号键：`glaudex:cowork-estimate:fable`（「Cowork · Fable（云端·估算）」）、`…:opus`（「Cowork · Opus（云端·估算）」）、
+    型号未定时 `glaudex:cowork-estimate`（「Cowork（云端·估算）」）。3.0.2 存下的天记成「型号未定」（`unsplit`），按最新的 Fable 占比分。
+  - 每天按「当天记下的比例」折算，今天这一项跟着最新比例；`seen.fable` 是 Fable 点数的最高水位，涨了多少记到当天的 `fable`。
+  - 结果（开发者本机）：12-02 从约 2.19 亿 token / 82 美元降到约 3500 万 / 42 美元，12-03 同样。额度上 Cowork 占 41%～46%，
+    但 Fable 每个 token 扣的额度约是 Opus 的 5 倍（费用 2.6 倍 × 额度 2 倍），所以直方图里 Cowork 这一段比 Claude Code 短得多，这是对的。
+- **配色**：Cowork 的几段在 `readClaudeActivity` 里登记进配色表（`attachModelColors(merged, …, history.days)`），不再每张图临时挑号；
+  Fable 那段拿到 misc-0，就是 3.0.2 的那个紫色（用户说保持）。30 天视图也算一套 series（`cards.js` 的 `seriesFor` 对 month 按 30 天合计），
+  格子的悬停提示用 `dayTooltipModels` 带上 slot（3.0.2 按顺序轮换蓝 / 琥珀 / 紫 / 灰四个固定色，和 7 天对不上），
+  所选那天的明细多一份按型号拆分（桌面 `tokenDayDetailHtml`、手机 `tokenDetailHtml`，7 天和 30 天都有）。
+- **设置一二级折叠**：`settings.html` 每张卡片是 `<details class="settings-section settings-group" data-group>`，标题行右边
+  `#<组>GroupStatus` 一行状态（收起时显示）；二级是卡片里的 `<details class="settings-sub">`（面板与快捷键、更多提醒、手机推送、其他平台）。
+  默认全部收起、一屏放完（`qa:settings` 检查），展开状态存 `localStorage['glaudex.settings.groups']`。「退出 Glaudex」单独一张卡，不折叠。
+  所有控件的 id 不变。`qa:settings` 多一张 `-collapsed`，截图窗口的 userData 放临时目录。
+- **复查修的 bug**（子代理审查 698fc34 后逐条复现再修）：
+  1. 价格表多一道分档门槛（或关掉自动更新回到内置表）时，`ingestEntries` 逐键取大，新旧两套分档键各算一遍、合计翻倍
+     （复现：151,010 → 302,020）。现在分档方式变了（区间重叠、边界不同）就整份比合计，留大的那份。
+  2. Claude 历史补扫只在单个文件内按消息 id 去重，整份都是抄来的会话文件（续接 / 分叉）再算一遍；开发者本机 7-09 多约 320 万 token。
+     现在按创建时间排序、整轮跨文件去重；存档 `providers.claude.dedupe` 没到 1 时清掉扫描索引整份重读，读到的文件先 `removeSource` 再记（只做一次）。
+  3. 3.0.1 的旧汇总没算 Cowork，3.0.2 判断「新来源盖没盖过旧汇总」时把 Cowork 也算进去，日志删了的天可能把 Claude Code 的旧数丢掉。
+     现在来源带 `c: 1`（Cowork），比较时不算它，Cowork 叠在上面。
+  4. 设置保存失败后，主进程推来新状态时 `applyLanguage` 把「保存失败 · 点此重试」改回「已同步」，下一次保存又清掉失败状态、
+     `failedPatch` 却还留着，之后重试会把旧值写回去。现在重画时保留失败 / 保存中的文字；存好的字段从 `failedPatch` 里去掉，还有没存上的就一直可点重试。
+  5. 改名迁移在拿单实例锁之前跑：已经开着时再启动一次，第二个进程会先把旧目录并进正在用的目录。现在先拿锁再迁移；
+     `watchPendingLegacyMigration` 重启前先 `flushDailyStoreSync()`（`app.exit` 不走 before-quit）。
+  6. Codex 百分比读不到时沿用上次的窗口，但不看周期：重置后还显示上个周期的「已用 92%」。现在只在上次的重置时间还没到、
+     且和这次给的相差 5 分钟以内时沿用。
 
 ## 7. 前台应用自动切换
 

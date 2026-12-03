@@ -284,3 +284,60 @@ test('prompt-length tiers follow the price table, including thresholds the table
     setDynamicPrices(null);
   }
 });
+
+test('a new price threshold does not count the same entries twice (3.0.3)', () => {
+  // 一条 15 万 token 提示的记录：先按内置分档（128K~200K）记下，价格表多了 150K 这道门槛后再并一次，合计不能翻倍。
+  const entry = {
+    ts: new Date(2026, 9, 2, 10).getTime(), source: 'claude:/a', sessionId: 'a', model: 'claude-sonnet-5-5',
+    baseInputTokens: 150_000, cacheWrite5mTokens: 0, cacheWrite1hTokens: 0, cachedInputTokens: 0, outputTokens: 1_010
+  };
+  const store = normalizeStore(null).providers.claude;
+  ingestEntries(store, [entry], { provider: 'claude' });
+  const before = store.days['2026-10-02'].t;
+  setDynamicPrices({
+    ...normalizeLiteLlmTable({
+      'claude-sonnet-5-5': {
+        litellm_provider: 'anthropic', mode: 'chat', input_cost_per_token: 3e-6, output_cost_per_token: 1.5e-5,
+        input_cost_per_token_above_150k_tokens: 6e-6, output_cost_per_token_above_150k_tokens: 2.25e-5
+      }
+    }),
+    fetchedAt: Date.now()
+  });
+  try {
+    ingestEntries(store, [entry], { provider: 'claude' });
+    assert.equal(store.days['2026-10-02'].t, before);
+    assert.equal(Object.keys(store.days['2026-10-02'].src[Object.keys(store.days['2026-10-02'].src)[0]].m['claude-sonnet-5-5']).length, 1);
+  } finally {
+    setDynamicPrices(null);
+  }
+  // 回到内置表再并一次也一样。
+  ingestEntries(store, [entry], { provider: 'claude' });
+  assert.equal(store.days['2026-10-02'].t, before);
+  // 同一套分档里新出现的档（这一天后来又有一条更短的提示）照常累加。
+  ingestEntries(store, [entry, { ...entry, ts: entry.ts + 1000, baseInputTokens: 1_000 }], { provider: 'claude' });
+  assert.equal(store.days['2026-10-02'].t, before + 2_010);
+});
+
+test('Cowork sources do not count as covering a 3.0.1 summary (3.0.3)', () => {
+  // 3.0.1 只算 Claude Code：这一天的旧汇总 1150，Claude Code 的日志删了，只剩 3.0.2 起才统计的 Cowork 1380。
+  const raw = {
+    version: DAILY_STORE_VERSION,
+    providers: {
+      claude: {
+        days: {
+          '2026-07-09': {
+            src: { k1: { i: 'cw', c: 1, m: { 'claude-opus-5': { 's0~100000': [0, 0, 0, 1380, 0, 1] } } } },
+            lb: { s: 1, m: { 'claude-opus-5': { s0: [0, 0, 0, 1150, 0, 1] } } }
+          }
+        }
+      }
+    }
+  };
+  const day = normalizeStore(raw).providers.claude.days['2026-07-09'];
+  assert.equal(day.t, 2530);
+  assert.ok(day.lb, 'the old summary is kept');
+  // 存回去再读，Cowork 标记还在。
+  const again = normalizeStore(JSON.parse(serializeStore(normalizeStore(raw)))).providers.claude.days['2026-07-09'];
+  assert.equal(again.t, 2530);
+  assert.equal(again.src.k1.c, 1);
+});

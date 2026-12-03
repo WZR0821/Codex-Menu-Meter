@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { normalizeUsage, parseUsedPercent } = require('../src/codex-usage.js');
+const { normalizeUsage, normalizeWindow, parseUsedPercent } = require('../src/codex-usage.js');
 const pace = require('../src/mobile/usage-pace.js');
 
 const NOW = 1_800_000_000_000;
@@ -24,8 +24,8 @@ test('missing, null, empty or non-numeric used_percent is never read as 0%', () 
     if (bad === undefined) delete windowValue.used_percent;
     const fresh = normalizeUsage(usage(windowValue), null, null, { now });
     assert.equal(fresh.secondaryWindow, null, `fresh ${JSON.stringify(bad)}`);
-    // 有上一次的有效值：沿用它，标成 stale，带上那次的时间。
-    const previous = { primaryWindow: null, secondaryWindow: { usedPercent: 42, remainingPercent: 58, resetAt: NOW + 1, asOf: NOW - 60_000 } };
+    // 有上一次的有效值（同一个周期：重置时间和这次给的一样）：沿用它，标成 stale，带上那次的时间。
+    const previous = { primaryWindow: null, secondaryWindow: { usedPercent: 42, remainingPercent: 58, resetAt: NOW + 3_600_000, asOf: NOW - 60_000 } };
     const kept = normalizeUsage(usage(windowValue), null, previous, { now });
     assert.equal(kept.secondaryWindow.usedPercent, 42, `kept ${JSON.stringify(bad)}`);
     assert.equal(kept.secondaryWindow.stale, true);
@@ -55,4 +55,17 @@ test('5-hour "unlimited" comes only from a confirmed weekly-only structure', () 
 
 test('a response without rate_limit is still rejected', () => {
   assert.throws(() => normalizeUsage({ plan_type: 'pro' }, null, null, { invalidMessage: 'bad' }), /bad/);
+});
+
+test('a missing percentage keeps the previous value only within the same cycle (3.0.3)', () => {
+  const at = (iso) => () => Date.parse(iso);
+  const previous = { usedPercent: 92, remainingPercent: 8, resetAt: Date.parse('2026-12-03T10:00:00+09:00'), asOf: Date.parse('2026-12-03T09:00:00+09:00') };
+  // 同一个周期里读不到：沿用上一次，标 stale。
+  const same = normalizeWindow({ reset_at: previous.resetAt / 1000 }, previous, at('2026-12-03T09:30:00+09:00'));
+  assert.equal(same.usedPercent, 92);
+  assert.equal(same.stale, true);
+  // 重置时间已经过了、这次给的是下一个周期：不能再显示上个周期的 92%。
+  assert.equal(normalizeWindow({ reset_at: Date.parse('2026-12-03T17:00:00+09:00') / 1000 }, previous, at('2026-12-03T12:00:00+09:00')), null);
+  // 重置时间还没到、但换了一个：也是新周期。
+  assert.equal(normalizeWindow({ reset_at: Date.parse('2026-12-03T14:00:00+09:00') / 1000 }, previous, at('2026-12-03T09:30:00+09:00')), null);
 });

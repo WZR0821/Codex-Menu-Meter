@@ -323,3 +323,82 @@ html[data-appearance="dark"] body.settings-surface.light-theme.apple-theme .acti
 html[data-appearance="dark"] body.settings-surface.light-theme.apple-theme .action-row.danger:hover { background-color: rgba(255, 69, 58, 0.14); }
 html[data-appearance="dark"] body.settings-surface.light-theme.apple-theme :is(.mobile-actions button:hover, .webhook-foot button:hover) { background: rgba(118, 118, 128, 0.4); }
 html[data-appearance="dark"] body.settings-surface.light-theme.apple-theme .mobile-actions button:active { background: rgba(118, 118, 128, 0.5); }
+
+/* ---- 3.0.3：一二级折叠 ----
+   一级是每张卡片本身（<details class="settings-group">），默认全部收起，标题行右边一行状态，收起时看得到、展开后藏起来；
+   二级是卡片里的「更多」（<details class="settings-sub">），往里缩一格。展开了哪些记在 localStorage（settings.js）。 */
+body.settings-surface.light-theme.apple-theme .settings-section + .settings-section { margin-top: 8px; }
+body.settings-surface.light-theme.apple-theme .quit-section { margin-top: 14px; }
+body.settings-surface.light-theme.apple-theme :is(.group-summary, .sub-summary) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 0.15s ease;
+}
+body.settings-surface.light-theme.apple-theme :is(.group-summary, .sub-summary)::-webkit-details-marker { display: none; }
+body.settings-surface.light-theme.apple-theme .group-summary {
+  min-height: 40px;
+  padding: 0 14px;
+}
+body.settings-surface.light-theme.apple-theme .sub-summary {
+  min-height: 38px;
+  padding: 0 14px;
+  background-image: linear-gradient(var(--a-separator), var(--a-separator));
+  background-repeat: no-repeat;
+  background-position: right top;
+  background-size: calc(100% - 14px) 1px;
+}
+body.settings-surface.light-theme.apple-theme :is(.group-summary, .sub-summary):hover { background-color: rgba(0, 0, 0, 0.03); }
+body.settings-surface.light-theme.apple-theme :is(.group-summary, .sub-summary):focus-visible {
+  outline: 3px solid rgba(0, 122, 255, 0.36);
+  outline-offset: -3px;
+  border-radius: 10px;
+}
+body.settings-surface.light-theme.apple-theme .group-title {
+  flex: none;
+  color: var(--a-label);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+body.settings-surface.light-theme.apple-theme .sub-title {
+  flex: none;
+  color: var(--a-label-2);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+body.settings-surface.light-theme.apple-theme .group-status {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--a-label-3);
+  font-size: 11.5px;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+body.settings-surface.light-theme.apple-theme details[open] > summary > .group-status { visibility: hidden; }
+body.settings-surface.light-theme.apple-theme .group-chevron {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin: 0 2px 2px 0;
+  border-right: 1.5px solid var(--a-label-3);
+  border-bottom: 1.5px solid var(--a-label-3);
+  transform: rotate(-45deg);
+  transition: transform 0.18s ease;
+}
+body.settings-surface.light-theme.apple-theme details[open] > summary > .group-chevron { margin: 0 2px 4px 0; transform: rotate(45deg); }
+/* 标题行和第一行之间也要一条分隔线（通用规则把每组第一行的线去掉了）。 */
+body.settings-surface.light-theme.apple-theme :is(.group-body, .sub-body) > :is(.setting-row, .action-row, .webhook-setup):first-child {
+  background-image: linear-gradient(var(--a-separator), var(--a-separator));
+}
+body.settings-surface.light-theme.apple-theme .sub-body { margin-left: 14px; }
+body.settings-surface.light-theme.apple-theme .sub-body > .webhook-setup .mobile-link-row { margin-top: 10px; }
+html[data-appearance="dark"] body.settings-surface.light-theme.apple-theme :is(.group-summary, .sub-summary):hover { background-color: rgba(255, 255, 255, 0.04); }
+html[data-appearance="dark"] body.settings-surface.light-theme.apple-theme :is(.group-summary, .sub-summary):focus-visible { outline-color: rgba(10, 132, 255, 0.55); }
+@media (prefers-reduced-motion: reduce) {
+  body.settings-surface.light-theme.apple-theme .group-chevron { transition: none; }
+}

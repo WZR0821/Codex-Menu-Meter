@@ -83,6 +83,8 @@
     modelUnknown: ['未知型号', 'unknown model', '不明なモデル'],
     modelsFolded: ['其他型号（已折叠）', 'Other models (folded)', 'その他のモデル（折りたたみ）'],
     modelCoworkEstimate: ['Cowork（云端·估算）', 'Cowork (cloud, est.)', 'Cowork（クラウド・推定）'],
+    modelCoworkFable: ['Cowork · Fable（云端·估算）', 'Cowork · Fable (cloud, est.)', 'Cowork · Fable（クラウド・推定）'],
+    modelCoworkOpus: ['Cowork · Opus（云端·估算）', 'Cowork · Opus (cloud, est.)', 'Cowork · Opus（クラウド・推定）'],
     usedAmount: ['已使用 {v}', 'Used {v}', '使用済み {v}'],
     ioAmount: ['读写 {v}', 'I/O {v}', '読み書き {v}'],
     cacheHit: ['缓存命中率 {v}', 'Cache hit {v}', 'キャッシュヒット率 {v}'],
@@ -643,12 +645,19 @@
     return `${bucketTitle(bucket, lang)} · ${formatTokens(lang, bucket?.totals?.tokens || 0)}`;
   }
 
+  const COWORK_LABEL_KEYS = {
+    'glaudex:cowork-estimate': 'modelCoworkEstimate',
+    'glaudex:cowork-estimate:fable': 'modelCoworkFable',
+    'glaudex:cowork-estimate:opus': 'modelCoworkOpus'
+  };
+
   function modelLabel(name, lang) {
     if (!name || name === '?') return text(lang, 'modelUnknown');
     // 快照太大时折叠的型号（mobile-server.js 的 FOLDED_MODELS_KEY），和真正没记型号的「未知型号」分开写。
     if (name === 'glaudex:folded-models') return text(lang, 'modelsFolded');
-    // 在云端跑的 Cowork 按官方百分比折算的 token（3.0.2，src/cowork-estimate.js）。
-    if (name === 'glaudex:cowork-estimate') return text(lang, 'modelCoworkEstimate');
+    // 在云端跑的 Cowork 按官方百分比折算的 token（3.0.2 起，src/cowork-estimate.js；3.0.3 起按 Fable / Opus 分两段）。
+    const cowork = COWORK_LABEL_KEYS[name];
+    if (cowork) return text(lang, cowork);
     return TOKEN_WEEK.formatModelName(name) || text(lang, 'modelUnknown');
   }
 
@@ -689,8 +698,9 @@
 
   // 配色按整个范围的合计排图例（每个模型一色，各家最强的用代表色，其余用这一家的深浅色，号来自登记表，
   // 见 token-week.js），图例、柱子、明细同一套。周报没有柱子，按上周的合计排。
+  // 30 天视图没有柱子，按这 30 天的合计排：格子的悬停提示和所选那天的型号拆分用这一套，和 7 天的柱子同一个登记表、同一个颜色（3.0.3）。
   function seriesFor(view) {
-    const days = view?.range === 'recap'
+    const days = view?.range === 'recap' || view?.range === 'month'
       ? [{ tokens: view.totals.tokens, models: view.totals.models }]
       : view.buckets.map(pseudoDay);
     return makeSeries(days, view?.modelColors || null);
@@ -1001,6 +1011,13 @@
   }
 
   // 柱子悬停提示里的按模型拆分（桌面用）：带上序列号，提示里的圆点和柱子同色。
+  // 一天（30 天格子里的一格）的型号，带上和柱子同一套的颜色号。
+  function dayTooltipModels(day, series) {
+    return (Array.isArray(day?.models) ? day.models : [])
+      .filter((model) => model?.model && TOKEN_WEEK.modelTokens(model) > 0)
+      .map((model) => ({ model: model.model, value: TOKEN_WEEK.modelTokens(model), slot: series?.slots?.get(model.model) || 'other' }));
+  }
+
   function tooltipModels(bucket, series) {
     return bucket.totals.models
       .filter((model) => model.model && model.value > 0)
@@ -1255,7 +1272,10 @@
     hoursHtml,
     hourRange,
     tooltipModels,
+    dayTooltipModels,
     modelsHtml,
+    modelLabel,
+    makeSeries,
     historyNote,
     bucketDetailHtml,
     attributionModel,

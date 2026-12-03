@@ -122,6 +122,19 @@ function normalizeClaudeOfficialUsage(raw, { planType = null } = {}) {
     if (limit.kind !== 'weekly_scoped') continue;
     addExtra(limit, scopedLimitName(limit));
   }
+  // 按模型的周限额占周额度多少（weekly_scoped_shares 的 allowance_percent_of_weekly，按 limits[] 里的下标对应；
+  // 本机 2026-12 是 Fable 50%）。Cowork 估算靠它把 Fable 限额折成周额度的点数（3.0.3）。
+  const shares = Array.isArray(raw?.weekly_scoped_shares) ? raw.weekly_scoped_shares : [];
+  const rawLimits = Array.isArray(raw?.limits) ? raw.limits : [];
+  for (const share of shares) {
+    const index = Number(share?.limit_index);
+    const limit = Number.isInteger(index) ? rawLimits[index] : null;
+    const allowance = finitePercent(share?.allowance_percent_of_weekly);
+    if (!limit || typeof limit !== 'object' || limit.kind !== 'weekly_scoped' || !(allowance > 0)) continue;
+    const name = scopedLimitName(limit).toLowerCase();
+    const target = extraWindows.find((item) => item.name.toLowerCase() === name);
+    if (target) target.allowancePercent = allowance;
+  }
 
   return {
     planType,
