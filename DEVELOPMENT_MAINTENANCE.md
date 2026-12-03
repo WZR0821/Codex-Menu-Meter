@@ -2,7 +2,7 @@
 
 ## 1. 文档信息
 
-- 当前基线版本：`3.0.4`
+- 当前基线版本：`3.0.5`
 - 应用名称：Glaudex（3.0.0 起；之前叫 Codex Menu Meter，GitHub 仓库从 `WZR0821/Codex-Menu-Meter` 改名为 `WZR0821/Glaudex`）
 - Bundle ID：`local.glaudex`（3.0.0 之前是 `local.codex-menu-meter`）
 - 技术栈：Electron 43、Node.js、原生 Swift Touch Bar helper、Objective-C++ 面板窗口模块（Node-API）
@@ -451,7 +451,7 @@ Touch Bar（2.2.0）：Antigravity 固定三栏 `5h | 7d | GPT/Claude`（`buildA
   - 估算 `src/cowork-estimate.js`：点数 = 份额 × `usedPrecise`；同一周（开始时间相差 10 分钟内算同一周，接口每次的小数秒不同）点数涨了多少记到当天；
     换算比例 = 本机 `windows.week` 的 token / 费用 ÷ Claude Code 的点数（点数不到 0.5 不校准），今天这一项跟着最新比例走，旧日子不变。
     `main.js` 的 `noteCoworkUsage` 在 Claude 额度和 Claude 活动刷新后各调一次，存 `userData/cowork-estimate.json`；
-    `attachCoworkEstimate` 把估算作为型号 `glaudex:cowork-estimate`（界面「Cowork（云端·估算）」，紫色 misc 系）并进 `days` 和 `history.days`，
+    `attachCoworkEstimate` 把估算作为型号 `glaudex:cowork-estimate`（3.0.2–3.0.4 界面写「Cowork（云端·估算）」，之后只写「Cowork」，见 6.11 末尾；紫色 misc 系）并进 `days` 和 `history.days`，
     日汇总带 `coworkEstimate`。周报和额度卡明细里的本机 token 不含它。
 
 ### 6.10 3.0.3：Cowork 按型号估算、30 天配色、设置折叠、复查修的 bug
@@ -466,12 +466,12 @@ Touch Bar（2.2.0）：Antigravity 固定三栏 `5h | 7d | GPT/Claude`（`buildA
     即同样的等价费用 Fable 扣的额度约是 Opus 的 1.9～2.0 倍。3.0.2 两类一个比例，两次读数解出来就对不上（13.90 / 12.68）。
   - 算法（`estimateSample`）：未知数是 x、y（Fable、其他型号每美元扣几点）和云端用了多少 Fable。
     按 x = y 算出的云端 Fable 点数不少于云端总点数时，云端全是 Fable，两条等式解出 x、y，记下倍数 r = x / y（`store.weight`，跨周保留）；
-    否则 x = r·y（r 用学到的，没有就 1），按 Fable 限额算云端的 Fable 占比，分给 Cowork 的 Fable / Opus 两部分。
+    否则 x = r·y（r 用学到的，没有就 1），按 Fable 限额算出云端的 Fable，分给 Cowork 的 Fable / Opus 两部分（3.0.5 起先算给 Cowork，见 6.12）。
     本机 Cowork（虚拟机）的用量按同样的比例折成点数，从官方 Cowork 点数里扣掉（它已经在本机日志里）。
   - token：等价费用 ÷ 本机近 30 天同一类型号「每个 token 多少美元」（`summarizeLocal` 的 `mix`；Fable 约 1.18 美元 / 百万、Opus 约 0.45）。
     一类没用过时借另一类的比例。
-  - 型号键：`glaudex:cowork-estimate:fable`（「Cowork · Fable（云端·估算）」）、`…:opus`（「Cowork · Opus（云端·估算）」）、
-    型号未定时 `glaudex:cowork-estimate`（「Cowork（云端·估算）」）。3.0.2 存下的天记成「型号未定」（`unsplit`），按最新的 Fable 占比分。
+  - 型号键：`glaudex:cowork-estimate:fable`（「Cowork · Fable」）、`…:opus`（「Cowork · Opus」）、
+    型号未定时 `glaudex:cowork-estimate`（「Cowork」）。3.0.3、3.0.4 的界面名后面还带「（云端·估算）」，之后去掉了（见 6.11 末尾）。3.0.2 存下的天记成「型号未定」（`unsplit`），按最新的 Fable 占比分。
   - 每天按「当天记下的比例」折算，今天这一项跟着最新比例；`seen.fable` 是 Fable 点数的最高水位，涨了多少记到当天的 `fable`。
   - 结果（开发者本机）：12-02 从约 2.19 亿 token / 82 美元降到约 3500 万 / 42 美元，12-03 同样。额度上 Cowork 占 41%～46%，
     但 Fable 每个 token 扣的额度约是 Opus 的 5 倍（费用 2.6 倍 × 额度 2 倍），所以直方图里 Cowork 这一段比 Claude Code 短得多，这是对的。
@@ -508,12 +508,57 @@ Touch Bar（2.2.0）：Antigravity 固定三栏 `5h | 7d | GPT/Claude`（`buildA
   - `.token-week:not(.is-line)` 改成两栏网格：左边柱区，右边图例栏固定 96px（左边缘 283px，额度曲线图例 282px），列间 12px。
     柱区两边内边距 6 / 2px、列间不留空（柱子只占列宽六成），每列约 34px，「11/27」（约 29px）放得下。柱子从约 59px 高到约 113px。
   - 图例项竖排、间距 5px，长名字在本项里折行（`overflow-wrap: anywhere`），圆点对齐第一行。1 年折线上面那行是说明和最高值，照旧在上面。
-- **图例文字**（`cards.js`）：`legendParts` 把 Cowork 拆成「Cowork · Fable」和一行小字 `coworkLegendNote`（「云端·估算」），
-  `title` 和悬停提示、明细里仍是 `modelLabel` 的整句。两端都用这份标记（类名 `*-key-text`、`*-key-note`）。
+- **图例文字**（`cards.js`）：3.0.4 发布版把 Cowork 拆成「Cowork · Fable」和一行小字「云端·估算」。
+  发布后用户说：「那cowork的opus额度不就没办法显示了吗，你把云端估算字样去掉不就好了，我反正知道，再别的地方展开的地方注释一下」。
+  现在型号名只写 `Cowork · Fable` / `Cowork · Opus` / `Cowork`（`modelCowork*`），图例、悬停提示、明细都一样，图例一项一行；
+  是估算这件事由 `modelsHtml`（两端所有展开的统计详情里的按模型拆分：单日、1 年某月、周报）在列表下面注一句 `coworkNote`
+  （`p.detail-note.cowork-note`，拆分里有 Cowork 才出现）。`legendParts`、`coworkLegendNote` 和 `*-key-note` 样式已删。
 - **手机**（`mobile/app.css` 末尾那段）：414 宽及以上和桌面一样排（图例栏 96px）。更窄的手机每列不到 34px、日期会挤在一起，
   图例照旧在上面；屏高 720 以下（小屏一屏放完的两档）不加那 20px。
 - **检查**：`qa:render` 在 `CMM_QA_TOKEN_RANGE=week` 时核对图例在柱区右边、左边缘和额度曲线图例相差不超过 4px、日期不挤不截断；
   `qa:mobile` 多两张 430×932 的 `*-week-wide`（每种语言 47 张），7 天的窄屏、小屏、大屏截图前都核对图例位置和日期间距。
+
+### 6.12 3.0.5：各平台面板等高、Cowork 名称、复查修的 bug
+
+用户 12-03 下午原话：「那cowork的opus额度不就没办法显示了吗，你把云端估算字样去掉不就好了，我反正知道，再别的地方展开的地方注释一下」；
+之后「你这样做完会导致几个agent的窗口长度不一样，会导致切换的时候窗口变化，请你修复，然后整体找一遍新版本存在的问题并修复，最后打包并推送，一次性完成」。
+
+- **面板等高**（用户说的「窗口长度不一样」）：
+  - 复现：用本机真实数据的副本（隔离数据目录跑一遍，三家都读出来再合成一份状态）按 3.0.4 的代码截图，Claude 7 天视图的面板报 550px，
+    30 天和 GPT、Google 都是 542px。原因：Claude 近 7 天六个型号，两个 Cowork 各占两行，图例 135px，比这一格（123px）高，
+    `.token-range-stage` 是按最高的孩子排的网格，被撑高 8px。
+  - 修法：`.token-range-stage > :not(.token-heatmap-wrap) { contain: size; }`（手机 `.token-stage > :not(.heatmap)`），
+    这一格只按 30 天格子的高度排（格子区每个视图都参与排版）。图例放不下时 `cards.js` 的 `fitLegends` 先加 `is-dense`（行距收紧），
+    还放不下加 `is-scroll`（字号 10.5px、栏内滚动、不显示滚动条、底边淡出）。两端每次重画 Token 卡片后调用；面板当时藏着的，
+    由 `ResizeObserver` 等它有了尺寸再量。
+  - 核对：真实数据三家 × 7 天 / 30 天 / 1 年 / 周报都是 542px；人为加到 8 个型号收紧、10 个型号滚动，仍是 542px。
+    `qa:render` 每次都核对这一格和 30 天格子一样高、图例没被截掉；`qa:mobile` 的 7 天截图前也核对。
+- **Cowork 名称**：见 6.11 末尾（名称只写型号，展开的按模型拆分下面注 `coworkNote`）。
+- **复查修的 bug**（子代理审查 `git diff 698fc34` 后逐条用脚本复现再修）：
+  1. 云端 Cowork：本机日志还没扫过时（`claudeEntriesSnapshot.entries` 为空，启动后第一次读额度通常比扫日志早）`estimateSample` 照样出数，
+     本机虚拟机 Cowork 没扣、本机 Claude Code 用的 Fable 也没从 Fable 限额里扣，点数和 Fable 占比偏大，存档只记高出最高水位的部分，改不回来。
+     现在 `local` 为空就不记（`noteCoworkUsage` 在日志没扫过时触发一次 Claude 活动刷新，刷新完会再调它）；
+     本机有虚拟机 Cowork、但 Claude Code 这周用得太少折不出比例时也不记。
+  2. 判断云端是否全是 Fable 的容差从 0.05 点改成 `0.005 × 周额度 + 0.05`（各入口份额是整数百分比，Claude Code 点数的取整误差）。
+     本机 12-03 下午的读数按旧容差算成 98.1% Fable，图例里多出一个几乎看不见的「Cowork · Opus」；新容差下是 100%。
+     份额变化超过 0.5%（以前 2%）就存盘，不然 98.1% → 100% 存不下来。
+  2b. 云端不全是 Fable 时，以前按 Cowork 在云端各入口里的占比摊云端的 Fable（`cloudFable / all`）。只要有别的云端入口，
+     Cowork 就必然被分走一点。装好 3.0.5 后本机实时读数里有个占 1% 的 `claude_duet`：云端 Fable 11.46 点、Cowork 11.47 点，
+     按占比却算成 96% Fable。现在先算给 Cowork（`cloudFable >= Cowork 云端点数 − 容差` 就是 1，否则 `cloudFable / Cowork 云端点数`），
+     剩下的才算别的入口。代价：别的入口用了不少 Fable、而 Cowork 用 Opus 时，会把 Cowork 的 Fable 算多。
+     学 Fable 倍数仍只在整个云端都是 Fable 时做（两条等式要求这样）。
+     Opus 只算超出误差的部分：`fableShare = min(1, (cloudFable + noise) / Cowork 云端点数)`，
+     `noise = 1% × 周已用 + 5% × 本机 Fable 折出的点数 + 0.05`（两个入口的份额各差 0.5% × 周额度；本机 12-03 先后学到的倍数 2.105、1.991 差 5%）。
+     代价：Cowork 里真用了的 Opus 不到这个误差（周额度 45% 时约 0.75 点）就看不出来。
+  2c. 型号按周分：3.0.3、3.0.4 每次涨幅按 `fableNow − seen.fable`（这次的 Fable 点数比见过的最高值多多少）记进当天的 `fable`，
+     读数一抖到最高值以下，那次的涨幅就整段记成 Opus，改不回来（装好 3.0.5 后第一次读数就记下 0.008 点）。
+     现在 `recordSample` 把本周的涨幅都记进 `unsplit`，`estimateForDay` 按 `latest.fableShare`（本周最新读数）分；
+     换周时 `freezeWeek` 按上一周最后的占比把 `unsplit` 定成 `fable`。存档多一个 `weekSplit`：没有它（3.0.4 的存档）时，
+     第一次读数把周期开始那天及以后的天改回 `unsplit = points`，以前各周不动。`seen.fable` 只留作参考，不再用来分型号。
+  3. Claude 历史的一次性去重重读（3.0.3）：以前不管这一轮读没读全都记成做完；没读成的文件以后单独补读去不了重（它抄的那些文件已经读过、跳过了）。
+     现在 `history-backfill.js` 的 `settleDedupe` 整轮读全才记 `dedupe`，读不全记 `dedupeTries`、下一轮再整份重读，连着 3 轮读不全就算了。
+  4. 3.0.2 因价格表新增门槛翻倍的记录（同一条里新旧两套分档键都在），再读到时所有键都已存着，`tierSchemeChanged` 看不出来。
+     现在存着的键自己重叠时（`tierKeysOverlap`），把和这次某个键区间重叠、又不是同一个键的旧键删掉，再逐键取大。本机真实存档里没有这种记录。
 
 ## 7. 前台应用自动切换
 

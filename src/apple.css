@@ -1350,9 +1350,12 @@ body.apple-theme .token-series-dot {
 /* 3.0.4（用户：「直方图区域太小，一大半还被图例占住了……略微调高区域，然后跟下面的折线一样，把图例放到右边」）：
    - 格子区上下各多留 10px，这一格高 20px。30 天格子在里面居中；7 天、1 年、周报跟着这一格变高，切换时仍然不变高。
    - 7 天的图例竖排在柱区右边，和额度曲线一样；图例这一栏固定 96px（左边缘和额度曲线的图例大致对齐，各平台柱区一样宽），
-     名字太长就在自己那一项里折行，Cowork 的「云端·估算」写成第二行小字。
+     名字太长就在自己那一项里折行（3.0.5 起 Cowork 只写「Cowork · Fable」，是估算注在统计详情里）。
    1 年折线上面那行是说明和最高值，不是图例，照旧在上面。 */
 body.apple-theme .token-range-stage > .token-heatmap-wrap { padding: 10px 0; }
+/* 3.0.5：这一格的高度只由 30 天格子定（它在每个视图里都参与排版），7 天、1 年、周报不按自己的内容撑高它。
+   3.0.4 里图例比这一格高时会把它撑高，各平台、各视图的面板就不一样高，切换时窗口跟着变。 */
+body.apple-theme .token-range-stage > :not(.token-heatmap-wrap) { contain: size; }
 body.apple-theme .token-week:not(.is-line) {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 96px;
@@ -1373,10 +1376,18 @@ body.apple-theme .token-week:not(.is-line) > .token-week-legend {
   overflow: hidden;
 }
 body.apple-theme .token-week:not(.is-line) .token-week-key { align-items: flex-start; max-width: 100%; white-space: normal; }
+/* 型号多到放不下：先收紧行距；还放不下就在图例栏里滚动（不显示滚动条，底边淡出提示下面还有），见 cards.js 的 fitLegends */
+body.apple-theme .token-week:not(.is-line) > .token-week-legend.is-dense { gap: 2px; line-height: 13px; }
+body.apple-theme .token-week:not(.is-line) > .token-week-legend.is-scroll {
+  font-size: 10.5px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(#000 calc(100% - 12px), transparent);
+}
+body.apple-theme .token-week-legend.is-scroll::-webkit-scrollbar { display: none; }
 body.apple-theme .token-week:not(.is-line) .token-series-dot { margin-top: 3px; }
 body.apple-theme .token-week-key-text { min-width: 0; overflow-wrap: anywhere; }
-body.apple-theme .token-week-key-note { font-size: 10px; color: var(--a-label-3); }
-body.apple-theme .token-week:not(.is-line) .token-week-key-note { display: block; line-height: 13px; }
 body.apple-theme .token-week-plot {
   display: grid;
   flex: 1 1 0;

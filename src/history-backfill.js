@@ -86,8 +86,23 @@ async function backfillFiles(providerStore, files, options) {
   return { complete, changed, progressed };
 }
 
+// Claude 历史跨文件去重的一次性重读（3.0.3）做完没有（3.0.5）：整轮都读成了才算。
+// 有文件没读成时它以前记的那份没清掉；下一轮只单独补读它也去不了重（它抄的那些文件已经读过、会跳过，没有可对照的消息 id），
+// 所以下一轮还得整份重读。连着 maxTries 轮都读不全（比如某个文件一直读不了）就算了，免得每一轮都整份重读。
+function settleDedupe(providerStore, { complete, version, maxTries = 3 }) {
+  const tries = (Number(providerStore.dedupeTries) || 0) + 1;
+  if (complete || tries >= maxTries) {
+    providerStore.dedupe = version;
+    delete providerStore.dedupeTries;
+    return true;
+  }
+  providerStore.dedupeTries = tries;
+  return false;
+}
+
 module.exports = {
   backfillFiles,
+  settleDedupe,
   fileSignature,
   historyScanNeeded
 };

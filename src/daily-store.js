@@ -223,6 +223,19 @@ function tierSchemeChanged(stored, incoming) {
   return false;
 }
 
+// 存着的分档键自己就互相重叠（3.0.2 时价格表多了一道门槛，同一条记录新旧两套键各记了一份、合计翻倍）。
+function tierKeysOverlap(tiers) {
+  const ranges = Object.keys(tiers).map(parseTierKey).filter(Boolean);
+  for (let i = 0; i < ranges.length; i += 1) {
+    for (let j = i + 1; j < ranges.length; j += 1) {
+      const a = ranges[i];
+      const b = ranges[j];
+      if (a.fast === b.fast && a.lo < b.hi && b.lo < a.hi && (a.lo !== b.lo || a.hi !== b.hi)) return true;
+    }
+  }
+  return false;
+}
+
 function tierTotal(tiers) {
   let total = 0;
   for (const parts of Object.values(tiers || {})) total += partsTokens(parts);
@@ -287,7 +300,19 @@ function ingestEntries(providerStore, entries, { provider = null, fromTs = -Infi
         // 价格表多了一个分档门槛（LiteLLM 更新、或者关掉自动更新回到内置表）时，同一批记录的分档键会变
         // （"s128000~200000" 变成 "s128000~150000" 加 "s150000~200000"）。这时不能逐键取大——新旧两套键会各算一遍、
         // 合计翻倍（3.0.3 修）。分档方式变了就整份比合计：新的一份不少于旧的就换成新的，否则留旧的。
-        if (tierSchemeChanged(target, tiers)) {
+        // 3.0.5：3.0.2 已经翻倍的记录，这次进来的键可能全都已经存着，tierSchemeChanged 看不出来。
+        // 存着的键自己重叠时，按这次的分档方式修：和这次某个键区间重叠、又不是同一个键的旧键删掉，剩下的照常逐键取大。
+        if (tierKeysOverlap(target)) {
+          const ranges = Object.keys(tiers).map(parseTierKey).filter(Boolean);
+          for (const key of Object.keys(target)) {
+            if (tiers[key]) continue;
+            const range = parseTierKey(key);
+            if (range && ranges.some((other) => other.fast === range.fast && other.lo < range.hi && range.lo < other.hi)) {
+              delete target[key];
+              dayChanged = true;
+            }
+          }
+        } else if (tierSchemeChanged(target, tiers)) {
           if (tierTotal(tiers) >= tierTotal(target)) {
             for (const key of Object.keys(target)) delete target[key];
             for (const [key, parts] of Object.entries(tiers)) target[key] = parts.slice();
@@ -388,6 +413,8 @@ function normalizeStore(raw) {
       next.backfilled = current && source.backfilled === true;
       // Claude 历史按消息 id 跨文件去重过的版本（3.0.3 起为 1）；没有就在下一次补扫时整份重读一遍。
       if (current && Number.isInteger(source.dedupe) && source.dedupe > 0) next.dedupe = source.dedupe;
+      // 重读没读全的轮数（3.0.5），见 history-backfill.js 的 settleDedupe。
+      if (current && Number.isInteger(source.dedupeTries) && source.dedupeTries > 0) next.dedupeTries = Math.min(source.dedupeTries, 99);
       next.coverageStart = typeof source.coverageStart === 'string' && DAY_KEY.test(source.coverageStart) ? source.coverageStart : null;
       for (const day of Object.keys(next.days)) noteCoverage(next, day);
     }
@@ -496,6 +523,7 @@ function serializeStore(store) {
       coverageStart: source.coverageStart || null,
       scanned: source.scanned || {},
       ...(source.dedupe ? { dedupe: source.dedupe } : {}),
+      ...(source.dedupeTries ? { dedupeTries: source.dedupeTries } : {}),
       days
     };
   }

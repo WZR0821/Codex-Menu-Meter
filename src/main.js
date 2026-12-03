@@ -13,7 +13,7 @@ const { parseClaudeTranscriptLines } = require('./claude-token-activity');
 const { readAntigravityUsage, createAntigravityActivityReader } = require('./antigravity');
 const { isCredentialUsable, isRefreshTokenExpired, mergeRefreshedOAuth } = require('./claude-credentials');
 const { parseClaudeTimestamp, normalizeClaudeOfficialUsage, resolveClaudePlan } = require('./claude-usage');
-const { backfillFiles } = require('./history-backfill');
+const { backfillFiles, settleDedupe } = require('./history-backfill');
 const {
   estimateSample: estimateCoworkSample,
   mergeIntoDays: mergeCoworkIntoDays,
@@ -2263,7 +2263,7 @@ function refreshClaudeUsage() {
 
 // ---- Cowork（云端）用量估算（3.0.2），算法见 src/cowork-estimate.js ----
 // 在云端跑的 Cowork 不在本机留日志：每次读到官方额度，记下 Cowork 占周额度的点数涨了多少，
-// 按本机 Claude Code「每个点多少 token / 美元」折算，作为「Cowork（云端·估算）」并进 Token 活动。
+// 按本机 Claude Code「每个点多少 token / 美元」折算，作为型号 glaudex:cowork-estimate（3.0.5 起界面只写「Cowork」，是估算注在统计详情里）并进 Token 活动。
 const COWORK_ESTIMATE_PATH = path.join(app.getPath('userData'), 'cowork-estimate.json');
 let coworkEstimateStore = null;
 
@@ -2277,15 +2277,26 @@ async function ensureCoworkEstimate() {
   return coworkEstimateStore;
 }
 
+let claudeActivityKickedForCowork = false;
+
 async function noteCoworkUsage() {
   const usage = state.claudeUsage?.status === 'ok' ? state.claudeUsage.data : null;
   const breakdown = usage?.surfaceBreakdown;
   const week = usage?.secondaryWindow;
   if (!breakdown || !week || week.stale) return;
   const windowStart = breakdown.windowStart || (week.resetAt ? week.resetAt - 7 * 24 * 60 * 60 * 1000 : null);
-  // 本机日志用刚扫过的那一份（Token 活动刷新时扫的），还没扫过就先只记点数，等活动刷新完再算比例。
+  // 本机日志用刚扫过的那一份（Token 活动刷新时扫的）。还没扫过就这次不记（3.0.5：本机 Cowork 和本机 Fable 扣不掉，
+  // 记下来偏大而且改不回来），Token 活动刷新完会再调一次。
   const entries = claudeEntriesSnapshot.entries;
-  const local = entries && windowStart ? summarizeCoworkLocal(entries, {
+  if (!entries) {
+    // 没开手机页和云同步时，Claude 没选中就不刷新活动、日志一直没扫：扫一次（刷新完会再调这里）。
+    if (!claudeActivityKickedForCowork && isProviderEnabled('claude', settings.providerSettings)) {
+      claudeActivityKickedForCowork = true;
+      refreshClaudeActivity().catch(() => {});
+    }
+    return;
+  }
+  const local = windowStart ? summarizeCoworkLocal(entries, {
     weekStart: windowStart,
     weekEnd: Date.now(),
     mixFrom: activityWindowStartTs(),
@@ -3340,9 +3351,9 @@ async function backfillProviderHistory(provider) {
     complete = result.complete;
     changed = result.changed;
     progressed = result.progressed;
-    // 有文件这一轮没读成也记下：它以前记的那份没被清掉，下一轮照常补读；不然每一轮都要整份重读。
+    // 整轮都读成了才算去完重（3.0.5，见 history-backfill.js 的 settleDedupe）。
     if (rebuild) {
-      providerStore.dedupe = CLAUDE_HISTORY_DEDUPE;
+      settleDedupe(providerStore, { complete, version: CLAUDE_HISTORY_DEDUPE });
       progressed = true;
     }
   }

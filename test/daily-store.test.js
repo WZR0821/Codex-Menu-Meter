@@ -341,3 +341,22 @@ test('Cowork sources do not count as covering a 3.0.1 summary (3.0.3)', () => {
   assert.equal(again.t, 2530);
   assert.equal(again.src.k1.c, 1);
 });
+
+test('a record 3.0.2 doubled with two tier schemes is repaired when it comes in again (3.0.5)', () => {
+  const ts = new Date(2026, 10, 20, 12).getTime();
+  const day = '2026-11-20';
+  const entry = { ts, source: 'codex:s', sessionId: 's', model: 'gpt-6-sol', baseInputTokens: 160000, cacheWrite5mTokens: 0, cacheWrite1hTokens: 0, cachedInputTokens: 0, outputTokens: 10 };
+  const fresh = normalizeStore(null).providers.codex;
+  ingestEntries(fresh, [entry], { provider: 'codex' });
+  const truth = fresh.days[day].t;
+  const tiers = Object.values(fresh.days[day].src)[0].m['gpt-6-sol'];
+  const [key] = Object.keys(tiers);
+  const range = parseTierKey(key);
+  // 3.0.2：门槛变了，同一批记录在另一套（区间重叠的）键下又记了一份
+  tiers[`s${Math.max(0, range.lo - 1000)}~${Number.isFinite(range.hi) ? range.hi + 1000 : ''}`] = tiers[key].slice();
+  const doubled = normalizeStore(JSON.parse(serializeStore({ version: 2, providers: { codex: fresh } }))).providers.codex;
+  assert.equal(doubled.days[day].t, truth * 2);
+  ingestEntries(doubled, [{ ...entry }], { provider: 'codex' });
+  assert.equal(doubled.days[day].t, truth);
+  assert.deepEqual(Object.keys(Object.values(doubled.days[day].src)[0].m['gpt-6-sol']), [key]);
+});

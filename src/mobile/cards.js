@@ -82,11 +82,16 @@
     fiveUnlimited: ['5 小时额度不限', 'No 5-hour limit', '5 時間枠は無制限'],
     modelUnknown: ['未知型号', 'unknown model', '不明なモデル'],
     modelsFolded: ['其他型号（已折叠）', 'Other models (folded)', 'その他のモデル（折りたたみ）'],
-    modelCoworkEstimate: ['Cowork（云端·估算）', 'Cowork (cloud, est.)', 'Cowork（クラウド・推定）'],
-    modelCoworkFable: ['Cowork · Fable（云端·估算）', 'Cowork · Fable (cloud, est.)', 'Cowork · Fable（クラウド・推定）'],
-    modelCoworkOpus: ['Cowork · Opus（云端·估算）', 'Cowork · Opus (cloud, est.)', 'Cowork · Opus（クラウド・推定）'],
-    // 3.0.4：图例竖排在右边时，Cowork 分两行写，第二行是这句小字
-    coworkLegendNote: ['云端·估算', 'cloud, est.', 'クラウド・推定'],
+    // 3.0.5（用户：「把云端估算字样去掉……再别的地方展开的地方注释一下」）：型号名只写 Cowork 和型号，
+    // 「是估算」放进展开的统计详情里那句 coworkNote（按模型拆分里有 Cowork 时才出现）。
+    modelCoworkEstimate: ['Cowork', 'Cowork', 'Cowork'],
+    modelCoworkFable: ['Cowork · Fable', 'Cowork · Fable', 'Cowork · Fable'],
+    modelCoworkOpus: ['Cowork · Opus', 'Cowork · Opus', 'Cowork · Opus'],
+    coworkNote: [
+      'Cowork 在云端运行，本机没有记录：这里的 token 和费用是按 Claude 官方各入口用量估算的',
+      'Cowork runs in the cloud and leaves no logs on your Mac, so its tokens and cost here are estimated from Claude’s usage by surface',
+      'Cowork はクラウドで動き Mac に記録が残らないため、ここのトークンと費用は Claude 公式の利用元別の集計から推定しています'
+    ],
     usedAmount: ['已使用 {v}', 'Used {v}', '使用済み {v}'],
     ioAmount: ['读写 {v}', 'I/O {v}', '読み書き {v}'],
     cacheHit: ['缓存命中率 {v}', 'Cache hit {v}', 'キャッシュヒット率 {v}'],
@@ -144,7 +149,6 @@
       legend: 'token-week-legend',
       key: 'token-week-key',
       keyText: 'token-week-key-text',
-      keyNote: 'token-week-key-note',
       dot: 'token-series-dot',
       plot: 'token-week-plot',
       col: 'token-week-col',
@@ -161,7 +165,6 @@
       legend: 'week-legend',
       key: 'week-key',
       keyText: 'week-key-text',
-      keyNote: 'week-key-note',
       dot: 'series-dot',
       plot: 'week-plot',
       col: 'week-col',
@@ -657,18 +660,8 @@
     'glaudex:cowork-estimate:opus': 'modelCoworkOpus'
   };
 
-  // 图例里的写法（3.0.4）：Cowork 拆成型号名和一行小字「云端·估算」，图例竖排在柱区右边时不至于太宽；
-  // 其他型号照 modelLabel。悬停提示、明细里仍写 modelLabel 的整句。
-  const COWORK_LEGEND_MAIN = {
-    'glaudex:cowork-estimate': 'Cowork',
-    'glaudex:cowork-estimate:fable': 'Cowork · Fable',
-    'glaudex:cowork-estimate:opus': 'Cowork · Opus'
-  };
-
-  function legendParts(name, lang) {
-    const main = COWORK_LEGEND_MAIN[name];
-    if (main) return { main, note: text(lang, 'coworkLegendNote') };
-    return { main: modelLabel(name, lang), note: '' };
+  function isCoworkModel(name) {
+    return Object.prototype.hasOwnProperty.call(COWORK_LABEL_KEYS, name);
   }
 
   function modelLabel(name, lang) {
@@ -790,14 +783,14 @@
     // 3.0.0：每个型号都列出来、写全名（不再截断，也没有「其他」）；没记型号的用量写「未知型号」。
     // 3.0.4：图例竖排在柱区右边（和额度曲线一样），一个名字太长就在自己那一格里折行。
     const legend = [
-      ...colors.named.map((name) => ({ slot: colors.slots.get(name), label: modelLabel(name, lang), ...legendParts(name, lang) })),
-      ...(colors.hasOther ? [{ slot: 'other', label: text(lang, 'modelUnknown'), main: text(lang, 'modelUnknown'), note: '' }] : [])
+      ...colors.named.map((name) => ({ slot: colors.slots.get(name), label: modelLabel(name, lang) })),
+      ...(colors.hasOther ? [{ slot: 'other', label: text(lang, 'modelUnknown') }] : [])
     ];
     const interactive = names.tag === 'button' ? 'type="button"' : 'tabindex="0" role="button"';
     return `
     <div class="${names.root}" role="group" aria-label="${escapeHtml(text(lang, 'chartAriaWeek'))}">
       <div class="${names.legend}">
-        ${legend.map((item) => `<span class="${names.key}" title="${escapeHtml(item.label)}"><i class="${names.dot} series-${item.slot}" aria-hidden="true"></i><span class="${names.keyText}">${escapeHtml(item.main)}${item.note ? ` <small class="${names.keyNote}">${escapeHtml(item.note)}</small>` : ''}</span></span>`).join('')}
+        ${legend.map((item) => `<span class="${names.key}" title="${escapeHtml(item.label)}"><i class="${names.dot} series-${item.slot}" aria-hidden="true"></i><span class="${names.keyText}">${escapeHtml(item.label)}</span></span>`).join('')}
       </div>
       <div class="${names.plot}" style="${names.colsVar}:${rows.length}">
         ${rows.map((row, index) => {
@@ -816,6 +809,41 @@
       </div>
     </div>
   `;
+  }
+
+  // 3.0.5：图例竖排在柱区右边时高度是定死的（这一格只按 30 天格子的高度排，样式里 contain: size），
+  // 型号多到放不下时不能把这一格撑高（3.0.4 里 Claude 六个型号、两个 Cowork 各占两行，7 天视图比 30 天和别的平台高 8px，
+  // 切换时面板跟着变高变矮）。放不下就先收紧行距（is-dense），还放不下就在图例栏里上下滚动（is-scroll），型号一个不少。
+  // 两端每次重画 Token 卡片后调用；面板当时藏着（量出来是 0）的，由 ResizeObserver 等它显示出来再量。
+  let legendObserver = null;
+  const observedLegends = new Set();
+
+  function fitLegend(legend) {
+    legend.classList.remove('is-dense', 'is-scroll');
+    if (!legend.clientHeight || legend.scrollHeight <= legend.clientHeight + 1) return;
+    legend.classList.add('is-dense');
+    if (legend.scrollHeight <= legend.clientHeight + 1) return;
+    legend.classList.add('is-scroll');
+  }
+
+  function fitLegends(container) {
+    if (!container || typeof container.querySelectorAll !== 'function') return;
+    const legends = [...container.querySelectorAll(`.${SKINS.desktop.legend}, .${SKINS.mobile.legend}`)]
+      .filter((legend) => !legend.classList.contains('line-caption'));
+    if (typeof ResizeObserver === 'function') {
+      if (!legendObserver) legendObserver = new ResizeObserver((entries) => entries.forEach((entry) => fitLegend(entry.target)));
+      for (const legend of observedLegends) {
+        if (legend.isConnected) continue;
+        legendObserver.unobserve(legend);
+        observedLegends.delete(legend);
+      }
+      for (const legend of legends) {
+        if (observedLegends.has(legend)) continue;
+        legendObserver.observe(legend);
+        observedLegends.add(legend);
+      }
+    }
+    legends.forEach(fitLegend);
   }
 
   // 1 年视图（2.0.0 发布前按用户要求换掉了柱状图）：12 个月的合计连成一条 2px 折线，下面铺一层很淡的面积，
@@ -1048,20 +1076,25 @@
   // ---- 明细 ----
 
   // 所选一段的按模型拆分：圆点颜色和柱子一致，数字用正文色。
+  // 里面有 Cowork 时（3.0.5），列表下面注一句它是按官方各入口用量估算的（型号名里不再写「云端·估算」）。
+  // 两端所有展开的统计详情（单日、1 年某月、周报）都走这里。
   function modelsHtml(totals, { lang, series = null } = {}) {
     const day = { tokens: totals?.tokens || 0, models: totals?.models || [] };
     if (!(day.tokens > 0)) return '';
     const colors = series || makeSeries([day], null);
     const segments = TOKEN_WEEK.weekSegments(day, colors);
     if (!segments.length) return '';
-    const names = new Map(colors.named.map((name) => [colors.slots.get(name), modelLabel(name, lang)]));
+    const bySlot = new Map(colors.named.map((name) => [colors.slots.get(name), name]));
+    const hasCowork = segments.some((segment) => isCoworkModel(bySlot.get(segment.slot)));
     return `
     <ul class="range-models">
       ${segments.map((segment) => {
         const share = Math.round((segment.value / day.tokens) * 1000) / 10;
-        return `<li><i class="range-dot series-${segment.slot}" aria-hidden="true"></i><span>${escapeHtml(names.get(segment.slot) || text(lang, 'modelUnknown'))}</span><em>${escapeHtml(`${share}%`)}</em><b>${escapeHtml(formatTokens(lang, segment.value))}</b></li>`;
+        const name = bySlot.get(segment.slot);
+        return `<li><i class="range-dot series-${segment.slot}" aria-hidden="true"></i><span>${escapeHtml(name ? modelLabel(name, lang) : text(lang, 'modelUnknown'))}</span><em>${escapeHtml(`${share}%`)}</em><b>${escapeHtml(formatTokens(lang, segment.value))}</b></li>`;
       }).join('')}
     </ul>
+    ${hasCowork ? `<p class="detail-note cowork-note">${escapeHtml(text(lang, 'coworkNote'))}</p>` : ''}
   `;
   }
 
@@ -1286,6 +1319,7 @@
     seriesFor,
     labelVisibility,
     chartHtml,
+    fitLegends,
     lineChartHtml,
     recapHtml,
     recapDetailHtml,

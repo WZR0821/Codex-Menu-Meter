@@ -2265,6 +2265,7 @@ function renderTokenActivity(tokenState) {
   const focused = document.activeElement?.closest(TOKEN_DAY_SELECTOR);
   const dateFocus = focused && els.tokenActivity.contains(focused) ? (focused.dataset.bucket || focused.dataset.day) : null;
   if (updateHtml(els.tokenActivity, markup)) {
+    CARDS.fitLegends(els.tokenActivity);
     // 键盘焦点原来在某一天上：重画后放回同一天（格子的 Tab 停靠点也跟过去）。
     if (dateFocus) {
       const focusTarget = [...els.tokenActivity.querySelectorAll(TOKEN_DAY_SELECTOR)].find((node) =>

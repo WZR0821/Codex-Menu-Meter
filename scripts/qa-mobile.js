@@ -231,7 +231,13 @@ async function checkWeekLayout(name, { legendRight }) {
       return { text: label.textContent.trim(), left: rect.left, right: rect.right, clipped: label.scrollWidth > label.clientWidth + 0.5 };
     });
     const crowded = labels.slice(1).filter((label, index) => label.left - labels[index].right < 2).map((label, index) => labels[index].text + '|' + label.text);
+    // 3.0.5：这一格只按 30 天格子的高度排；图例放不下只能收紧或滚动，不能被截掉
+    const stage = document.querySelector('.token-stage');
+    const heat = stage.querySelector(':scope > .heatmap');
+    const legendNode = chart.querySelector('.week-legend');
     return {
+      stageOff: Math.round((stage.getBoundingClientRect().height - heat.getBoundingClientRect().height) * 10) / 10,
+      legendCut: legendNode.scrollHeight > legendNode.clientHeight + 1 && !legendNode.classList.contains('is-scroll'),
       right: legend.left >= plot.right - 0.5 && legend.top < plot.bottom,
       top: legend.bottom <= plot.top + 0.5,
       crowded,
@@ -242,6 +248,9 @@ async function checkWeekLayout(name, { legendRight }) {
   if (layout.error) throw new QaStepError(current.step, '.week-chart', layout.error);
   if (legendRight ? !layout.right : !layout.top) {
     throw new QaStepError(current.step, '.week-legend', `legend should be ${legendRight ? 'right of' : 'above'} the bars: ${JSON.stringify(layout)}`);
+  }
+  if (Math.abs(layout.stageOff) > 0.5 || layout.legendCut) {
+    throw new QaStepError(current.step, '.token-stage', `token stage not the 30-day grid height, or legend cut off: ${JSON.stringify(layout)}`);
   }
   if (layout.crowded.length || layout.clipped.length) {
     throw new QaStepError(current.step, '.week-day', `day labels crowded or clipped: ${JSON.stringify(layout)}`);

@@ -1950,6 +1950,7 @@ function renderActivity(activitySlice) {
       </div>
     </details>
   `);
+  CARDS.fitLegends(els.tokenCard);
 }
 
 function readTokenRange() {

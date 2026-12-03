@@ -226,6 +226,27 @@ app.whenReady().then(async () => {
       throw new Error(`unlimited 5h placeholder missing: ${JSON.stringify(trend)}`);
     }
   }
+  // 3.0.5：Token 活动那一格在每个视图里都只按 30 天格子的高度排（各平台、各视图面板一样高，切换不变高）；
+  // 图例放不下时只能收紧或在图例栏里滚动，不能被截掉。
+  if (tab === 'usage') {
+    const stage = await window.webContents.executeJavaScript(`(() => {
+      const stage = document.querySelector('.tab-panel.active .token-range-stage');
+      const heat = stage?.querySelector(':scope > .token-heatmap-wrap');
+      if (!stage || !heat) return null;
+      const legend = stage.querySelector('.token-week:not(.is-line) > .token-week-legend');
+      return {
+        stage: stage.getBoundingClientRect().height,
+        heat: heat.getBoundingClientRect().height,
+        legend: legend ? { scroll: legend.scrollHeight, client: legend.clientHeight, fit: legend.className } : null
+      };
+    })()`);
+    if (stage && Math.abs(stage.stage - stage.heat) > 0.5) {
+      throw new Error(`token stage is not the 30-day grid height: ${JSON.stringify(stage)}`);
+    }
+    if (stage?.legend && stage.legend.scroll > stage.legend.client + 1 && !/\bis-scroll\b/.test(stage.legend.fit)) {
+      throw new Error(`7-day legend is cut off: ${JSON.stringify(stage)}`);
+    }
+  }
   // 3.0.4：7 天视图的图例竖排在柱区右边，左边缘和额度曲线的图例对齐；日期不能挤在一起、不能被截断。
   if (tab === 'usage' && tokenRange === 'week') {
     const week = await window.webContents.executeJavaScript(`(() => {

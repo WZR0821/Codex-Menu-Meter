@@ -132,3 +132,53 @@ test('a rebuild clears what a re-read file recorded before, so cross-file duplic
   assert.equal(Object.keys(store.days['2026-07-09'].src).length, 1);
   assert.equal(typeof removeSource, 'function');
 });
+
+test('the one-time dedupe rebuild only counts as done after a complete round (3.0.5)', async () => {
+  const { settleDedupe } = require('../src/history-backfill.js');
+  const day = new Date(2026, 6, 9, 12).getTime();
+  const entry = (id, source) => ({ id, ts: day, source, sessionId: source, model: 'claude-opus-5', baseInputTokens: 0, cacheWrite5mTokens: 0, cacheWrite1hTokens: 0, cachedInputTokens: 1000, outputTokens: 10 });
+  // b 是 a 的整份抄本（续接出来的会话）
+  const files = { '/a.jsonl': [entry('m1', 'claude:/a'), entry('m2', 'claude:/a')], '/b.jsonl': [entry('m1', 'claude:/b'), entry('m2', 'claude:/b')] };
+  let failB = false;
+  const options = (rebuild, seen) => ({
+    cutoffDay: '2026-11-04',
+    ingest: { provider: 'claude' },
+    rebuild,
+    stat: async () => ({ size: 1, mtimeMs: 1 }),
+    read: async (file) => {
+      if (file === '/b.jsonl' && failB) throw new Error('EIO');
+      return files[file].map((item) => ({ ...item }));
+    },
+    sourceOf: (file) => `claude:${file.replace(/\.jsonl$/, '')}`,
+    prepare: (raw) => raw.filter((item) => (seen.has(item.id) ? false : seen.add(item.id)))
+  });
+  // main.js 的做法：dedupe 没到版本就清掉进度整份重读，读完按这一轮读没读全决定算不算做完
+  const round = async (store) => {
+    const rebuild = store.dedupe !== 1;
+    if (rebuild) store.scanned = {};
+    const result = await backfillFiles(store, ['/a.jsonl', '/b.jsonl'], options(rebuild, new Set()));
+    if (rebuild) settleDedupe(store, { complete: result.complete, version: 1 });
+    return result;
+  };
+  const store = { days: {}, scanned: {} };
+  // 3.0.2：两个文件各自去重，b 又算了一遍
+  await backfillFiles(store, ['/a.jsonl'], options(false, new Set()));
+  await backfillFiles(store, ['/b.jsonl'], options(false, new Set()));
+  assert.equal(store.days['2026-07-09'].t, 4040);
+  // 重读这一轮 b 读不了：还不算做完，下一轮接着整份重读
+  failB = true;
+  await round(store);
+  assert.equal(store.dedupe, undefined);
+  assert.equal(store.dedupeTries, 1);
+  failB = false;
+  await round(store);
+  assert.equal(store.dedupe, 1);
+  assert.equal(store.dedupeTries, undefined);
+  assert.equal(store.days['2026-07-09'].t, 2020);
+  // 一直读不全：第三轮之后不再整份重读
+  const stuck = { days: {}, scanned: {} };
+  assert.equal(settleDedupe(stuck, { complete: false, version: 1 }), false);
+  assert.equal(settleDedupe(stuck, { complete: false, version: 1 }), false);
+  assert.equal(settleDedupe(stuck, { complete: false, version: 1 }), true);
+  assert.equal(stuck.dedupe, 1);
+});
